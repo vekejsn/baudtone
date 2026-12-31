@@ -1,0 +1,134 @@
+name: BaudTone CI and releases
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
+jobs:
+  go:
+    name: Go 1.23 without CGO
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: '0'
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.23.x'
+      - run: go test ./...
+
+  native:
+    name: Go race detector, CLI and bindings
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: '1.72.1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      - name: Check Go sources and dependencies
+        run: |
+          go mod download
+          go mod verify
+          gofmt -l . | tee "$RUNNER_TEMP/unformatted"
+          test ! -s "$RUNNER_TEMP/unformatted"
+          go vet ./...
+      - name: Build and test Go, C, C++ and Python
+        run: |
+          make cli static check
+          build/baudtone loopback --standard v22bis --link v42bis
+      - name: Check Rust and both native linking paths
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+          cargo fmt --manifest-path bindings/rust/Cargo.toml -- --check
+          cargo clippy --manifest-path bindings/rust/Cargo.toml --locked --all-targets -- -D warnings
+          make check-rust
+          BAUDTONE_LIB_DIR="$PWD/build" cargo run --manifest-path bindings/rust/Cargo.toml --locked --example loopback
+      - name: Package the tested Linux build
+        run: |
+          tar -czf baudtone-linux-amd64.tar.gz --transform='s,^,baudtone-linux-amd64/,' \
+            build/baudtone build/libbaudtone.so build/libbaudtone.a \
+            include/baudtone.h include/baudtone.hpp bindings/python/baudtone.py \
+            bindings/rust/{Cargo.toml,Cargo.lock,build.rs,src}
+          sha256sum baudtone-linux-amd64.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: baudtone-linux-amd64
+          path: |
+            baudtone-linux-amd64.tar.gz
+            SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
+  interop:
+    name: SpanDSP interoperability
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      # Ubuntu's older SpanDSP package uses a different ABI.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: freeswitch/spandsp
+          ref: 8f1e1646bdec99eac5fd2cd92c35563f736b9b89 # v3.1.1
+          path: .spandsp
+          persist-credentials: false
+      - name: Build the reference library
+        working-directory: .spandsp
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends autoconf automake libtool pkg-config libtiff-dev libjpeg-dev
+          autoreconf -fi
+          ./configure --disable-static
+          make -j2
+      - run: make interop
+        env:
+          LD_LIBRARY_PATH: ${{ github.workspace }}/.spandsp/src/.libs
+
+  release:
+    name: Publish GitHub release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [go, native, interop]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: baudtone-linux-amd64
+      - name: Verify and publish the tested archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "BaudTone $GITHUB_REF_NAME" --generate-notes \
+            baudtone-linux-amd64.tar.gz SHA256SUMS

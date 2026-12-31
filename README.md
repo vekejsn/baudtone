@@ -87,6 +87,7 @@ voice mode and expects a re-INVITE, see [transport selection](docs/fax.md#choosi
 ```sh
 CGO_ENABLED=0 go test ./...
 make check
+make check-rust
 make interop
 ```
 
@@ -95,3 +96,7 @@ Run `make check-rust` with Rust 1.72+ to test the Rust bindings.
 `make interop` adds independent SpanDSP checks. See
 [test prerequisites and coverage](docs/verification.md) for what each
 suite exercises.
+
+[GitHub Actions](.github/workflows/ci.yml) runs these checks on pushes
+and pull requests. [Version tags](docs/verification.md#github-actions-and-releases)
+publish the tested Linux x86-64 build and its SHA-256 checksum.

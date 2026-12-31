@@ -21,6 +21,40 @@ make shared
 PYTHONPATH=bindings/python python3 -m unittest discover -s bindings/python -v
 ```
 
+## GitHub Actions and releases
+
+The [workflow](../.github/workflows/ci.yml) runs on branch pushes, pull
+requests and version tags. You can also run it from the Actions tab. It
+checks Go 1.23 without CGO, tests the CLI and bindings with stable Go,
+and builds SpanDSP 3.1.1 from a pinned commit for the interoperability
+tests. The native job uploads a Linux x86-64 archive for seven days.
+
+To publish a release, tag the commit you want to ship on `main`. For
+example, for version 0.1.0:
+
+```sh
+git tag -a v0.1.0 -m "BaudTone 0.1.0"
+git push origin v0.1.0
+```
+
+Only a pushed `vMAJOR.MINOR.PATCH` tag publishes a GitHub Release, and
+only after all three jobs pass. The release job uses GitHub's built-in
+token and the archive from the native job. No personal token is needed.
+
+Download both release files into the same directory, then run:
+
+```sh
+sha256sum --check SHA256SUMS
+tar -xzf baudtone-linux-amd64.tar.gz
+cd baudtone-linux-amd64
+build/baudtone standards
+```
+
+The archive includes the CLI, shared and static libraries, C and C++
+headers, and Python and Rust bindings. Set `PYTHONPATH="$PWD/bindings/python"`
+for Python. For Rust, point your path dependency at `bindings/rust` and
+set `BAUDTONE_LIB_DIR="$PWD/build"` to use the included archive.
+
 ## Independent checks
 
 SpanDSP serves as the peer. The normal Go library and CLI don't require
