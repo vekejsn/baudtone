@@ -1,0 +1,97 @@
+# BaudTone
+
+BaudTone converts serial bytes or raw bits to telephone audio and
+decodes the return signal. Use it with your own PCM buffers, a simulated
+telephone line or a SIP endpoint. It also sends and receives multipage
+Group 3 fax documents over G.711 and direct T.38.
+
+[Documentation](docs/README.md) · [Go](docs/go.md) · [C](docs/c.md) · [C++14](docs/cpp.md) · [Python](docs/python.md) · [Rust](docs/rust.md) · [CLI reference](docs/cli.md)
+
+## Quick start
+
+Run these commands from the checkout with Go 1.23 or later. No phone,
+sound card or SIP account is required.
+
+```sh
+go run ./examples/simulate
+```
+
+```text
+Caller received "hello back", answerer received "hello" in 920ms of audio
+```
+
+The [example](examples/simulate/main.go) runs two V.23 modems through
+a simulated A-law line with noise and delay. The 920 ms measures audio
+time. The simulator runs without sleeping.
+
+To try a negotiated connection with error correction and compression:
+
+```sh
+go build -o build/baudtone ./cmd/baudtone
+build/baudtone loopback --standard v22bis --link v42bis
+```
+
+Look for `2400/2400 bps`, `4096 bits, 0 errors` and `V.42bis TX/RX: true/true`.
+To test fallback, run the same caller against a V.22 answerer. Both
+directions should switch to 1200 bit/s:
+
+```sh
+build/baudtone loopback --standard v22bis --peer v22
+```
+
+## Choose an interface
+
+| What you have | Start with | What you get |
+|---|---|---|
+| An audio callback or PCM buffers | [Go](docs/go.md), [C](docs/c.md), [C++](docs/cpp.md), [Python](docs/python.md), [Rust](docs/rust.md) | Serial bytes or unpacked bits, carrier events and statistics |
+| A WAV recording | [Encode, analyze and decode](docs/cli.md#wav-files) | A binary file or stdout |
+| A SIP URI | [Make a data call](docs/sip.md#local-data-call) | A blocking byte stream with deadlines |
+| A serial application that issues AT commands | [Hayes modem](docs/hayes.md) | A PTY or stdin/stdout command port |
+| A TIFF document | [Fax walkthrough](docs/fax.md) · [Fax API](docs/fax-api.md) | Confirmed pages over G.711 or direct T.38 |
+| Keypad digits | [PCM tones](docs/cli.md#keypad-audio) · [RTP events](docs/sip.md#keypad-signaling) | In-band audio or RFC 4733 signaling |
+| A line quality problem | [Reproduce impairments](docs/cli.md#reproduce-a-noisy-line) · [Diagnostics](docs/modem.md#diagnostics) | Bit errors, framing errors and retransmission counters |
+
+## Build
+
+The Go core has no networking or audio-device dependencies and runs
+with `CGO_ENABLED=0`. The optional `sip` package uses Diago and sipgo.
+The C, C++, Python and Rust bindings require a C compiler to build the
+native library. The [Rust crate](bindings/rust/) builds and links the Go
+archive automatically with Cargo.
+
+| Target | Output |
+|---|---|
+| `make cli` | `build/baudtone` |
+| `make shared` | `build/libbaudtone.so` on Linux or `.dylib` on macOS |
+| `make static` | `build/libbaudtone.a` |
+| `make clean` | Removes generated binaries, libraries, headers, Python caches and the Rust target directory |
+
+The module path is `baudtone`. See [import a local checkout](docs/go.md#import-a-local-checkout)
+for use in another Go project and [build and link](docs/c.md#build-and-link)
+for native compiler flags.
+
+## Protocol support
+
+| Area | Support | Details |
+|---|---|---|
+| Data modems | V.21, V.23 in either direction, Bell 103, V.22, Bell 212A, V.22bis | [Rates and frequencies](docs/modem.md#standards-and-channels) |
+| Reliable data | V.42 LAPM, optional V.42bis compression | [Link requirements](docs/modem.md#v42-and-v42bis) |
+| SIP media | PCMA, PCMU, RFC 4733, RFC 4040 CLEARMODE, direct T.38 | [Call types](docs/sip.md#choose-the-call-type) |
+| Group 3 fax | V.27ter, V.29, V.17 up to 14400 bit/s, MH/MR/MMR and ECM | [Negotiation](docs/fax.md#fax-negotiation) |
+
+T.38 requires an initial SIP image offer. For a route that starts in
+voice mode and expects a re-INVITE, see [transport selection](docs/fax.md#choosing-the-transport).
+
+## Verification
+
+```sh
+CGO_ENABLED=0 go test ./...
+make check
+make interop
+```
+
+`make check` runs Go race tests, native loopbacks and Python tests.
+Run `make check-rust` with Rust 1.72+ to test the Rust bindings.
+`make interop` adds independent SpanDSP checks. See
+[test prerequisites and coverage](docs/verification.md) for what each
+suite exercises.

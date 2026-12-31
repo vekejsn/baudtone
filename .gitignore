@@ -1,0 +1,9 @@
+/build/
+/baudtone
+/baudtone.exe
+/bindings/rust/target/
+__pycache__/
+*.pyc
+.env
+.env.*
+!.env.example

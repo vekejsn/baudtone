@@ -1,0 +1,102 @@
+import socket
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from pathlib import Path
+
+import baudtone as bt
+
+
+@contextmanager
+def local_call(standard, timeout_ms, *, mulaw=False, link=bt.LINK_OFF):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    uri = f"sip:modem@127.0.0.1:{port}"
+    with bt.SIP(port=port, mulaw=mulaw) as server, bt.SIP(mulaw=mulaw) as client:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            incoming = pool.submit(server.accept, standard, timeout_ms, link=link)
+            with client.dial(uri, standard, timeout_ms, link=link) as a, incoming.result() as b:
+                yield a, b
+
+
+class ModemTest(unittest.TestCase):
+    def test_fax_files(self):
+        with tempfile.TemporaryDirectory() as directory, bt.SIP() as phone:
+            path = Path(directory) / "fax.tiff"
+            with self.assertRaises(OSError) as exc:
+                phone.receive_fax(path, timeout_ms=100)
+            self.assertEqual(exc.exception.errno, -4)
+            self.assertFalse(path.exists())
+            path.write_bytes(b"invalid")
+            with self.assertRaises(OSError) as exc:
+                phone.send_fax("sip:fax@127.0.0.1:5099", path, timeout_ms=100)
+            self.assertEqual(exc.exception.errno, -1)
+            with self.assertRaises(OSError):
+                phone.receive_fax(path, timeout_ms=100)
+            self.assertEqual(path.read_bytes(), b"invalid")
+
+    def test_dtmf(self):
+        with bt.DTMF(sample_rate=48000, tone_ms=50, gap_ms=50) as d:
+            with self.assertRaises(OSError):
+                d.queue("3X")
+            d.queue("55#a")
+            result = ""
+            while block := d.generate(131):
+                result += d.detect(block)
+            self.assertEqual(result, "55#A")
+
+    def test_compressed_call(self):
+        with local_call(bt.V22BIS, 7000, link=bt.V42BIS) as (a, b):
+            data = b"hello\x00\xff" * 140
+            b.deadline(5000)
+            self.assertEqual(a.write(data), len(data))
+            a.send_dtmf("55#D", 2000)
+            self.assertEqual("".join(b.read_dtmf(500) for _ in range(4)), "55#D")
+            a.drain(5000)
+            self.assertTrue(a.link_stats.tx_compression and b.link_stats.rx_compression)
+            self.assertLess(a.link_stats.tx_octets, len(data))
+            self.assertEqual(b.read(len(data)), data)
+
+    def test_phase_simplex(self):
+        for standard in (bt.V22, bt.BELL212A, bt.V22BIS):
+            rate = 48000 if standard == bt.V22BIS else 8000
+            with bt.Modem(standard, sample_rate=rate, simplex=True) as a, \
+                 bt.Modem(standard, bt.ANSWER, rate, simplex=True) as b:
+                payload = bytes(range(64))
+                a.write(payload)
+                b.receive(a.transmit(rate))
+                self.assertEqual(b.read(), payload)
+                self.assertEqual(b.rx_bit_rate, 2400 if standard == bt.V22BIS else 1200)
+
+    def test_sip(self):
+        with local_call(bt.BELL103, 5000, mulaw=True) as (a, b):
+            b.deadline(2000)
+            self.assertEqual(a.write(b"\xff"), 1)
+            b.send_dtmf("*", 1000)
+            self.assertEqual(a.read_dtmf(500), "*")
+            a.drain(2000)
+            self.assertEqual(b.read(1), b"\xff")
+
+    def test_reverse(self):
+        with bt.Modem(bt.V23, reverse_channels=True) as a, \
+             bt.Modem(bt.V23, bt.ANSWER, reverse_channels=True) as b:
+            payload = bytes(range(100))
+            self.assertEqual(a.write(payload), 100)
+            b.receive(a.transmit(8000))
+            self.assertTrue(b.carrier)
+            self.assertEqual(b.read(), payload)
+            self.assertEqual(b.stats.rx_bytes, 100)
+            self.assertIn(6, [e.type for e in b.events()])
+            b.reset()
+            self.assertFalse(b.carrier)
+        with self.assertRaises(OSError):
+            a.write(b"x")
+
+    def test_bits(self):
+        with bt.Modem(raw_bits=True) as a, bt.Modem(role=bt.ANSWER, raw_bits=True) as b:
+            bits = bytes([0, 1, 1, 0, 1, 0]) * 10
+            a.write(bits)
+            b.receive(a.transmit(4000))
+            self.assertIn(bits, b.read())

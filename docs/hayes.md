@@ -1,0 +1,121 @@
+# Connect a serial application
+
+[Documentation](README.md) / Guides / Hayes modem
+
+`baudtone hayes` presents an AT command port to a serial client. It
+routes calls over SIP and switches to a binary byte stream after carrier
+acquisition. Use a pseudo-terminal (PTY) on Linux, macOS, FreeBSD, NetBSD
+or OpenBSD. Omit `--pty` to use stdin and stdout instead.
+
+## Connect two local clients
+
+Build the CLI with `make cli`. Start these processes in separate terminals
+and leave them running.
+
+**Answering modem**
+
+```sh
+build/baudtone hayes --pty --standard v22bis \
+  --bind 127.0.0.1:15080 --auto-answer 1
+```
+
+**Calling modem**
+
+```sh
+build/baudtone hayes --pty --standard v22bis \
+  --bind 127.0.0.1:15081 --server 127.0.0.1:15080
+```
+
+Each process prints its own device path, such as `/dev/pts/9`, on stdout.
+Logs go to stderr. Open the two paths in separate serial clients. Select
+raw 8N1 with flow control off. The host terminal's baud setting doesn't
+change the negotiated line rate.
+
+1. In the **calling serial client**, enter `AT` followed by carriage
+   return. Expect `OK`. If you see doubled characters, disable the
+   client's local echo or send `ATE0`.
+2. Enter `ATDT1234` followed by carriage return. The caller expands the
+   number to `sip:1234@127.0.0.1:15080`. Avoid typing during setup:
+   another keypress aborts the call.
+3. The answering client reports `RING`; both report `CONNECT 2400`.
+   Type a message in either client and check the other one. For manual
+   answering, omit `--auto-answer 1` and send `ATA` after `RING`.
+4. To hang up, pause input for one second, type `+++` **without pressing
+   Enter**, then wait another second for `OK`. Send `ATH` followed by
+   carriage return. The PTYs stay open for the next call.
+
+Only terminal-to-modem traffic counts toward the guard interval.
+Unguarded pluses pass through as data. After a successful escape, `ATO`
+resumes the call and delivers buffered incoming bytes. The buffer holds
+8 KiB; exceeding it disconnects the call.
+
+## Options
+
+| Flag | Default | Purpose |
+|---|---|---|
+| `--pty` | Off | Print a device path instead of using stdin/stdout |
+| `--bind` | `127.0.0.1:5060` | Local SIP UDP address |
+| `--server` | Empty | SIP host or `host:port` for numeric dial strings |
+| `--auto-answer` | `0` | Rings before pickup; 0 means manual |
+| `--standard` | `v22` | [Data modem profile](modem.md#standards-and-channels) |
+| `--reverse` | Off | Reverse V.23 channels on both sides |
+| `--link` | `off` | `v42` or `v42bis` on compatible modems |
+| `--codec` | `pcma` | `pcma` or `pcmu` for G.711 audio |
+| `--username` | Empty | Outbound digest user; supply `BAUDTONE_SIP_PASSWORD` in the environment |
+
+Without `--server`, dial an explicit URI: `ATDsip:1234@127.0.0.1:15080`.
+`ATDT` routes the dial string to SIP. For keypad tones during an
+established call, use the [DTMF APIs](sip.md#keypad-signaling).
+
+## AT command reference
+
+Terminate a command line with carriage return. Commands are
+case-insensitive; a SIP URI retains its case. A line holds up to 256
+bytes. Combine basic commands as in `ATE0V1S0=1`. Put dialing last
+because `ATD` consumes the rest of the line.
+
+| Command | Behavior |
+|---|---|
+| `AT`, `ATI` | Check the port or print `BaudTone` |
+| `A/` | Repeat the previous command immediately, without carriage return |
+| `ATZ`, `AT&F` | Hang up and restore startup settings |
+| `ATD`, `ATDT`, `ATDP` + destination | Dial a number or complete SIP URI |
+| `ATA`, `ATH`, `ATO` | Answer, hang up or reject, resume data mode |
+| `ATE0`, `ATE1` | Disable or enable command echo (default on) |
+| `ATQ0`, `ATQ1` | Show or suppress result codes (default show) |
+| `ATV0`, `ATV1` | Numeric or text results (default text) |
+| `ATX0`–`ATX4` | Select extended connection and call-progress results (default `X4`) |
+
+Query a register with `ATS12?` or set it with `ATS12=50`.
+
+| Register | Default | Meaning |
+|---|---|---|
+| `S0` | `--auto-answer` | 0–255 rings, 0 for manual |
+| `S1` | 0 | Ring count, read only |
+| `S2` | 43 | Escape character (`+`); 128–255 disables escape |
+| `S7` | 50 | Setup timeout in seconds, 1–255 |
+| `S12` | 50 | Escape guard in 20 ms units, 0–255 |
+
+`ATV0` returns a decimal number followed by carriage return. In text
+mode the corresponding result appears between CRLF pairs.
+
+| Number | Result | Number | Result |
+|---:|---|---:|---|
+| 0 | `OK` | 5 | `CONNECT 1200` |
+| 1 | `CONNECT` | 6 | `NO DIALTONE` |
+| 2 | `RING` | 7 | `BUSY` |
+| 3 | `NO CARRIER` | 8 | `NO ANSWER` |
+| 4 | `ERROR` | 10 | `CONNECT 2400` |
+
+`X0` suppresses the rate. `X2` and `X4` distinguish `NO DIALTONE` from
+`NO CARRIER`; `X3` and `X4` distinguish `BUSY`. Hardware control lines,
+physical pulse dialing and fax class commands aren't part of this subset.
+
+## Embed the command port in Go
+
+[`hayes.Run`](../hayes/hayes.go) owns the terminal `io.ReadWriteCloser`.
+It must support concurrent reads, writes and close. Supply `Config.Line`
+with your own `hayes.Line` or the [SIP adapter](../hayes/sipline/line.go)
+using `sipline.Line{Phone: phone, Modem: cfg, Server: host}`. Your
+application owns the line and phone. `hayes.OpenPTY()` returns the modem
+end and client path. A nil line allows offline command parsing.

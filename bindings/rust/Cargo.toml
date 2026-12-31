@@ -1,0 +1,8 @@
+[package]
+name = "baudtone"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.72"
+links = "baudtone"
+publish = false
+description = "Safe Rust bindings for the BaudTone PCM, SIP, DTMF and fax APIs"

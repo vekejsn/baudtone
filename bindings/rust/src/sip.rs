@@ -1,0 +1,215 @@
+use crate::{check, count, ffi, status, Config, Error, Handle, LinkStats, Result};
+use std::ffi::CString;
+use std::io::{self, Read, Write};
+use std::path::Path;
+use std::sync::Arc;
+
+fn string(s: &str) -> Result<CString> {
+    CString::new(s).map_err(|_| Error::Invalid)
+}
+
+fn filename(path: &Path) -> Result<CString> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        CString::new(path.as_os_str().as_bytes()).map_err(|_| Error::Invalid)
+    }
+    #[cfg(not(unix))]
+    string(path.to_str().ok_or(Error::Invalid)?)
+}
+
+/// Defaults to loopback, an ephemeral UDP port, PCMA and no credentials.
+#[derive(Default)]
+pub struct PhoneConfig<'a> {
+    pub bind_ip: &'a str,
+    pub port: u16,
+    pub username: &'a str,
+    pub password: &'a str,
+    pub mulaw: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FaxTransport {
+    G711,
+    T38,
+}
+
+/// SIP endpoint. Clones and connected calls share the same UDP listener.
+#[derive(Clone)]
+pub struct Phone {
+    handle: Arc<Handle>,
+}
+
+impl Phone {
+    pub fn new(config: PhoneConfig<'_>) -> Result<Self> {
+        let ip = string(config.bind_ip)?;
+        let user = string(config.username)?;
+        let password = string(config.password)?;
+        let handle = Handle::create(|out| unsafe {
+            ffi::bt_phone_create(
+                ip.as_ptr(),
+                config.port,
+                user.as_ptr(),
+                password.as_ptr(),
+                config.mulaw.into(),
+                out,
+            )
+        })?;
+        Ok(Self {
+            handle: Arc::new(handle),
+        })
+    }
+
+    /// Dial a complete SIP URI and wait for carrier. Zero timeout waits indefinitely.
+    pub fn dial(&self, uri: &str, config: Config, timeout_ms: u32) -> Result<Call> {
+        let uri = string(uri)?;
+        let handle = Handle::create(|out| unsafe {
+            ffi::bt_dial_link(
+                self.handle.0,
+                uri.as_ptr(),
+                &config.native(),
+                config.link as u32,
+                timeout_ms,
+                out,
+            )
+        })?;
+        Ok(Call {
+            handle,
+            _phone: self.clone(),
+        })
+    }
+
+    /// Answer the next SIP data call and wait for carrier.
+    pub fn accept(&self, config: Config, timeout_ms: u32) -> Result<Call> {
+        let handle = Handle::create(|out| unsafe {
+            ffi::bt_accept_link(
+                self.handle.0,
+                &config.native(),
+                config.link as u32,
+                timeout_ms,
+                out,
+            )
+        })?;
+        Ok(Call {
+            handle,
+            _phone: self.clone(),
+        })
+    }
+
+    /// Send a TIFF and wait for confirmation. The timeout covers the entire call.
+    pub fn send_fax(
+        &self,
+        uri: &str,
+        path: impl AsRef<Path>,
+        transport: FaxTransport,
+        timeout_ms: u32,
+    ) -> Result<()> {
+        let uri = string(uri)?;
+        let path = filename(path.as_ref())?;
+        let send = match transport {
+            FaxTransport::G711 => ffi::bt_fax_send,
+            FaxTransport::T38 => ffi::bt_fax_send_t38,
+        };
+        status(unsafe { send(self.handle.0, uri.as_ptr(), path.as_ptr(), timeout_ms) })
+    }
+
+    /// Answer one fax and create a new TIFF. An existing file is never overwritten.
+    pub fn receive_fax(
+        &self,
+        path: impl AsRef<Path>,
+        transport: FaxTransport,
+        timeout_ms: u32,
+    ) -> Result<()> {
+        let path = filename(path.as_ref())?;
+        let receive = match transport {
+            FaxTransport::G711 => ffi::bt_fax_receive,
+            FaxTransport::T38 => ffi::bt_fax_receive_t38,
+        };
+        status(unsafe { receive(self.handle.0, path.as_ptr(), timeout_ms) })
+    }
+}
+
+/// Blocking byte stream. Drop hangs up; drain queued bytes first if needed.
+/// `Read` and `Write` also work on `&Call` for concurrent full-duplex I/O.
+pub struct Call {
+    // Rust drops fields in declaration order: hang up before releasing the phone.
+    handle: Handle,
+    _phone: Phone,
+}
+
+impl Call {
+    /// Set a deadline relative to now for pending and future reads and writes.
+    /// Zero clears it.
+    pub fn set_deadline(&self, timeout_ms: u32) -> Result<()> {
+        status(unsafe { ffi::bt_call_deadline(self.handle.0, timeout_ms) })
+    }
+
+    /// Wait for PCM delivery and, with LAPM, acknowledgment. Zero waits indefinitely.
+    pub fn drain(&self, timeout_ms: u32) -> Result<()> {
+        status(unsafe { ffi::bt_call_drain(self.handle.0, timeout_ms) })
+    }
+
+    pub fn send_dtmf(&self, keys: &str, timeout_ms: u32) -> Result<()> {
+        status(unsafe {
+            ffi::bt_call_send_dtmf(
+                self.handle.0,
+                keys.as_ptr().cast(),
+                count(keys.len())?,
+                timeout_ms,
+            )
+        })
+    }
+
+    /// Read one negotiated RTP telephone event as an ASCII byte.
+    pub fn read_dtmf(&self, timeout_ms: u32) -> Result<u8> {
+        Ok(check(unsafe { ffi::bt_call_read_dtmf(self.handle.0, timeout_ms) })? as u8)
+    }
+
+    pub fn link_stats(&self) -> Result<LinkStats> {
+        self.handle.link_stats()
+    }
+
+    pub fn tx_bit_rate(&self) -> Result<u32> {
+        Ok(check(unsafe { ffi::bt_tx_bit_rate(self.handle.0) })? as u32)
+    }
+
+    pub fn rx_bit_rate(&self) -> Result<u32> {
+        Ok(check(unsafe { ffi::bt_rx_bit_rate(self.handle.0) })? as u32)
+    }
+}
+
+impl Read for &Call {
+    fn read(&mut self, dst: &mut [u8]) -> io::Result<usize> {
+        Ok(check(unsafe {
+            ffi::bt_call_read(self.handle.0, dst.as_mut_ptr(), count(dst.len())?)
+        })?)
+    }
+}
+
+impl Write for &Call {
+    fn write(&mut self, src: &[u8]) -> io::Result<usize> {
+        Ok(check(unsafe {
+            ffi::bt_call_write(self.handle.0, src.as_ptr(), count(src.len())?)
+        })?)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.drain(0).map_err(Into::into)
+    }
+}
+
+impl Read for Call {
+    fn read(&mut self, dst: &mut [u8]) -> io::Result<usize> {
+        (&*self).read(dst)
+    }
+}
+
+impl Write for Call {
+    fn write(&mut self, src: &[u8]) -> io::Result<usize> {
+        (&*self).write(src)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        (&*self).flush()
+    }
+}

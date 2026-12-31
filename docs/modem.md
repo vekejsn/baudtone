@@ -1,0 +1,200 @@
+# Data modem reference
+
+[Documentation](README.md) / Reference / Data modems
+
+Use this page to match two endpoints or to interpret a failed connection.
+For a complete program, choose [Go](go.md), [C](c.md), [C++](cpp.md),
+[Python](python.md) or [Rust](rust.md). Field names below follow Go's
+[`Config`](../config.go). The [binding table](#configuration-by-language)
+maps them to other languages.
+
+## Standards and channels
+
+Set the standard on **both** endpoints. Give the caller the originate
+role and its peer the answer role. Each endpoint receives on the other
+endpoint's transmit channel. In the frequency columns, a pair denotes
+mark/space (binary 1/0); a single value denotes a carrier.
+
+| CLI name | Modulation | Originate TX (bit/s) | Hz | Answer TX (bit/s) | Hz |
+|---|---|---:|---|---:|---|
+| `v21` | FSK | 300 | 980/1180 | 300 | 1650/1850 |
+| `v23` | FSK | 75 | 390/450 | 1200 | 1300/2100 |
+| `bell103` | FSK | 300 | 1270/1070 | 300 | 2225/2025 |
+| `v22` | DPSK | 1200 | 1200 | 1200 | 2400 |
+| `bell212a` | DPSK | 1200 | 1200 | 1200 | 2400 |
+| `v22bis` | 16-QAM or DPSK | 2400 or 1200 | 1200 | 2400 or 1200 | 2400 |
+
+For V.23 with a fast caller, set `ReverseChannels` at **both** ends.
+Other standards reject this setting. V.22 and Bell 212A implement their
+1200 bit/s modes only. See [fax negotiation](fax.md#fax-negotiation)
+for V.17, V.29 and V.27ter.
+
+`Config.Channels()` returns local TX and RX assignments. `Baud` counts
+symbols per second. V.22bis carries four bits per symbol at 600 baud in
+2400 bit/s mode and two in 1200 bit/s mode. `Channels()` reports the
+maximum; read `Stats().TxBitRate` and `RxBitRate` after connection for
+the actual rates.
+
+## Configuration by language
+
+The Go and Python examples import `baudtone` as `bt`. For Rust, see
+[configuring a PCM modem](rust.md#configure-a-pcm-modem).
+
+| Setting | Go | C and C++ | Python |
+|---|---|---|---|
+| Start with defaults | `bt.Config{Standard: bt.V21}` | `bt_default_config()` | `bt.Modem()` |
+| Select V.22bis | `Standard: bt.V22bis` | `cfg.standard = BT_V22BIS` | `standard=bt.V22BIS` |
+| Answer role | `Role: bt.Answer` | `cfg.role = BT_ANSWER` | `role=bt.ANSWER` |
+| Sample rate | `SampleRate` | `sample_rate` | `sample_rate` |
+| Reverse V.23 | `ReverseChannels` | `reverse_channels` | `reverse_channels=True` |
+| Seven bits, even parity, one stop | `Serial: bt.Serial7E1()` | `data_bits=7`, `parity=BT_EVEN`, `stop_bits=1` | `serial="7E1"` |
+| Unframed bits | `RawBits` | `raw_bits` | `raw_bits=True` |
+| Wait for carrier | `Training.WaitCarrier` | `wait_carrier` | `wait_carrier=True` |
+| Training lead / timeout | `Training.Lead`, `Training.Timeout` | `lead_ms`, `timeout_ms` | `lead_ms`, `timeout_ms` on `Modem` |
+| Skip lead | `Training.Immediate` | `immediate` | `immediate=True` |
+| Answer delay / tone duration | `Training.AnswerDelay`, `Training.AnswerTone` | `delay_ms`, `answer_tone_ms` | `delay_ms`, `answer_tone_ms` |
+| Transmit level | `TxLevelDBm0` | `tx_level_dbm0` | `tx_level_dbm0` |
+| Carrier threshold | `Carrier.ThresholdDBm0` | `threshold_dbm0` | `threshold_dbm0` |
+| One-way recording | `Training.BypassHandshake` | `bt_create_simplex` or `Modem(cfg, true)` | `simplex=True` |
+| LAPM with compression offer | `Link: bt.V42bis` | `bt_create_link` or `Modem(cfg, false, BT_V42BIS)` | `link=bt.V42BIS` |
+
+Go uses `time.Duration`; native time fields use milliseconds. Python
+`SIP.dial` and `SIP.accept` use `timeout_ms` for call setup. SIP chooses
+the role, sets `WaitCarrier` and requires 8 kHz byte mode.
+
+### Defaults and limits
+
+| Parameter | Default | Range or interpretation |
+|---|---|---|
+| PCM | 8000 Hz | 8000–192000 Hz, signed 16-bit mono |
+| Serial | 8N1 | 5–8 data bits, none/even/odd parity, 1 or 2 stop bits |
+| `BufferSize` | 8192 per direction | 1–16,777,216 bytes, or bits in raw mode |
+| `TxLevelDBm0` | −14 dBm0 | −90 to +3; zero selects the default |
+| `Carrier.ThresholdDBm0` | −42 dBm0 | −100 to +3; zero selects the default |
+| `Carrier.Acquire`, `Carrier.Loss` | 20 ms, 60 ms | Signal qualification and loss confirmation |
+| `Training.Lead` | 100 ms | Idle mark before payload; `Immediate` suppresses it |
+| `Training.Timeout` | 0 | No training deadline; a positive duration counts received samples |
+| `TimingGain` | 0.18 | Fraction of FSK edge error to correct, greater than 0 and at most 1 |
+
+Go rejects negative training and carrier durations or durations over one
+hour. Call `m.Config()` to inspect the effective settings. For serial
+framing, Go provides `Serial7E1`, `Serial7O1`, `Serial8N1`, `Serial8E1`
+and `Serial8N2`; other combinations use [`serial.Config`](../serial/).
+
+## Lifecycle and clock
+
+```text
+application bytes → TX queue → framing/link → Transmit → outgoing PCM
+application bytes ← RX queue ← framing/link ← Receive  ← incoming PCM
+```
+
+1. Create a modem. `Start` is optional: the first write or PCM call
+   starts it. You can queue data before carrier acquisition.
+2. Keep calling `Transmit` and `Receive` throughout setup and data
+   transfer. Each advances its own clock by the block length. Supply
+   actual silence when the input is silent. Skipping calls freezes that clock.
+3. Check `Carrier()` for readiness. With `WaitCarrier` off, a one-way
+   FSK transmitter can send after its lead even without incoming audio.
+   The receiver needs enough idle mark to acquire the carrier.
+4. Drain the receive queue and retry partial writes while audio flows.
+   `TxIdle()` reports whether the transmitter has finished. Audio already
+   in the transport may still be in flight.
+5. After hangup, training timeout or carrier loss, use `Reset()` before
+   starting another call. `Close()` ends the instance permanently.
+
+The Go modem serializes concurrent calls internally. Each instance has its
+own DSP state. Initialization and reset allocate memory; steady-state Go
+modulation and demodulation reuse it. Language wrappers may allocate buffers.
+
+### Serial, raw and link modes
+
+| Mode | Data units | Receive behavior | BREAK |
+|---|---|---|---|
+| Serial | One byte per character | Decoder checks start, parity and stop bits | `SendBreak` at the next frame boundary |
+| Raw | One byte per bit, value `0` or `1` | Includes idle marks, no serial decoder | Unavailable |
+| V.42 / V.42bis | Bytes | Reliable HDLC frames with flow control | Unavailable |
+
+Raw bits are unpacked: ASCII `"01"` contains values 48 and 49 and is
+invalid. Use `WriteBits` and `ReadBits` in Go, `bt_write_bits` and
+`bt_read_bits` in C. Python's `read` and `write` switch automatically.
+
+## Training and fallback
+
+**V.22 and Bell 212A.** Both roles must run both PCM directions during
+training. The caller waits for an answer, then sends scrambled marks.
+The answerer qualifies the marks before sending its own. The caller can
+receive before its transmit holdoff ends; queued bytes wait automatically.
+
+V.22 sends unscrambled ones after 75 ms of silence. Go's
+`Training.GuardToneHz` accepts 550 or 1800 on the V.22/V.22bis high
+channel; zero disables the guard. FSK and V.22 answerers can precede
+carrier with silence and a 2100 Hz answer tone. Bell 212A waits two seconds
+by default, then sends 2225 Hz until the caller responds. `AnswerDelay`
+overrides the delay; Bell 212A ignores `AnswerTone`.
+
+**V.22bis.** The caller offers 2400 bit/s with 100 ms of alternating
+`00,11` symbols (S1). If the answerer returns S1, both endpoints train at
+1200 bit/s and switch to 16-QAM. Reception opens after 32 consecutive
+descrambled ones. A V.22 peer in either role selects 1200 bit/s. There's
+no mid-call rate change or retraining.
+
+For one-way DPSK recordings, bypass the handshake and leave `WaitCarrier`
+off. Keep the scrambled mark lead for timing and descrambler synchronization.
+The [WAV commands](cli.md#wav-files) apply these settings automatically.
+
+## V.42 and V.42bis
+
+Use the same link setting on both peers to request error correction.
+Choose full-duplex V.22, V.22bis or Bell 212A with 8N1 byte mode.
+`Immediate`, simplex operation and raw bits are incompatible with LAPM
+(Link Access Procedure for Modems).
+
+| Go | CLI | Connection requirement |
+|---|---|---|
+| `bt.NoLink` | `off` | Physical carrier only |
+| `bt.V42` | `v42` | Establish LAPM |
+| `bt.V42bis` | `v42bis` | Establish LAPM and offer compression via XID; plain LAPM if the peer declines compression |
+
+`Carrier()`, SIP setup and the Hayes `CONNECT` result wait for LAPM when
+requested. If detection times out, the modem disconnects before sending
+queued application data unprotected. Keep the reverse channel active
+until `TxIdle()` or stream `Drain` confirms acknowledgment.
+
+The [LAPM implementation](../v42/) uses ODP/ADP detection, SABME/UA
+establishment, a 16-bit FCS, modulo-128 numbering and a 15-frame window.
+Each information frame carries up to 128 octets. RR/RNR controls flow;
+REJ or timer expiry triggers retransmission. The sender retains encoded
+frames so retries don't advance the compression dictionary twice.
+Selective reject, mid-call link resets and graceful DISC initiation fall
+outside this profile.
+
+[V.42bis](../v42bis/) supports 512–2048 codewords and strings of 6–32
+bytes. Each direction can switch between compressed and transparent
+encoding. Negotiated compression doesn't guarantee smaller payloads.
+
+## Diagnostics
+
+`ReadEvents` drains up to the supplied capacity. Each `SampleIndex`
+counts received samples; divide by the sample rate to get seconds.
+The queue holds 128 events and overwrites the oldest entry when full.
+See [event and statistics definitions](../events.go).
+
+| Observation | Interpretation or next check |
+|---|---|
+| `TrainingFailed` or rates remain zero | Check opposite roles, channel reversal, sample rates and the idle lead. |
+| `RateNegotiated` | `Value` gives the negotiated rate in bit/s. A V.22 peer limits V.22bis to 1200. |
+| `LinkFailed` after carrier detection | Check the peer's LAPM support and reverse audio path. |
+| `FramingErrors` or `ParityErrors` increases | Match serial formats and inspect line noise. |
+| `Overflows` increases | In serial/raw mode a full queue drops the new unit. Read more often or increase `BufferSize`. |
+| `DroppedEvents` increases | Drain events more often. This counter measures lost notifications, not lost bytes. |
+| `Link.BadFrames` increases with no payload errors | Inspect `Link.Retransmissions` for recovered frames. |
+
+`TxBytes` counts serial frames started or bytes passed to LAPM.
+`Link.TxOctets` and `RxOctets` count information octets excluding retries;
+compare them with application byte counts to measure compression. The
+`TxCompression` and `RxCompression` flags show negotiation per direction.
+
+`SignalLevelDBm0` estimates input power. `CarrierFrequency` reports nominal
+frequency (mark for FSK); `TimingError` uses fractions of a symbol. For
+V.22bis QAM, Go also reports `Constellation`, nine half-symbol-spaced
+`Equalizer` taps, `FrequencyOffset` in Hz and decision-error `SNR` in dB.
