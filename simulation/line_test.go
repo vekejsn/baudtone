@@ -4,12 +4,49 @@ import (
 	"bytes"
 	"context"
 	"math/rand"
+	"slices"
 	"testing"
 	"time"
 
 	bt "baudtone"
+	"baudtone/codec/g722"
 	"baudtone/simulation"
 )
+
+func TestWidebandLine(t *testing.T) {
+	line, err := simulation.NewLine(simulation.Config{SampleRate: 16000, Codec: simulation.G722_56})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both directions must match packet processing even if Process splits
+	// sample pairs. The streaming line holds one sample of lookahead.
+	reference := func(pcm []int16) []int16 {
+		enc, _ := g722.NewEncoder(56000)
+		dec, _ := g722.NewDecoder(56000)
+		packet, err := enc.Encode(nil, pcm)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := dec.Decode([]int16{0}, packet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	a, b := make([]int16, 641), make([]int16, 641)
+	rng := rand.New(rand.NewSource(722))
+	for i := range a[:640] {
+		a[i], b[i] = int16(rng.Uint32()), int16(rng.Uint32())
+	}
+	wantA, wantB := reference(b[:640]), reference(a[:640])
+	for i := 0; i < len(a); i += 73 {
+		end := min(i+73, len(a))
+		line.Process(a[i:end], b[i:end])
+	}
+	if !slices.Equal(a, wantA) || !slices.Equal(b, wantB) {
+		t.Fatal("wideband line differs from two independent G.722 streams")
+	}
+}
 
 func TestRun(t *testing.T) {
 	a, _ := bt.New(bt.Config{Standard: bt.V23, BufferSize: 2})

@@ -1,5 +1,4 @@
-// Package burst implements pulse shaping and timing recovery shared by
-// the half-duplex 8 kHz fax modems.
+// Package burst implements signal processing shared by the 8 kHz QAM modems.
 package burst
 
 import (

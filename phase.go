@@ -12,19 +12,19 @@ import (
 // V.22 §6.2 (1200 bps) and Bell 212A high speed share the scrambled
 // mark exchange. The initial answering signal is U1 or a 2225 Hz tone.
 type phaseSession struct {
-	tx                             *dpsk.Transmitter
-	rx                             *dpsk.Receiver
-	u1, u0, bell                   dsp.Correlator
-	guard                          dsp.Oscillator
-	guardStep, guardPeak           float64
-	power                          float64
-	toneRun, txStart, txData, tail uint64
-	bypass, qualified, respond     bool
-	firstScrambled                 uint64
-	marks                          int
-	changes                        uint32
-	lastWire                       byte
-	bis                            *bisSession
+	tx                         *dpsk.Transmitter
+	rx                         *dpsk.Receiver
+	u1, u0, bell               dsp.Correlator
+	guard                      dsp.Oscillator
+	guardStep, guardPeak       float64
+	power                      float64
+	toneRun, txStart, txData   uint64
+	bypass, qualified, respond bool
+	firstScrambled             uint64
+	marks                      int
+	changes                    uint32
+	lastWire                   byte
+	bis                        *bisSession
 }
 
 func (m *modem) initPhase(tx, rx Channel) {
@@ -78,7 +78,7 @@ func (m *modem) phaseBit() byte {
 	b := m.nextBit()
 	if m.sending {
 		// Include the complete transmit filter impulse response in Drain.
-		p.tail = m.stats.TxSamples + uint64((8*m.cfg.SampleRate+dpsk.Baud-1)/dpsk.Baud)
+		m.tail = m.stats.TxSamples + uint64((8*m.cfg.SampleRate+dpsk.Baud-1)/dpsk.Baud)
 	}
 	return b
 }
@@ -274,7 +274,7 @@ func (m *modem) receivePhase(x int16) error {
 func (m *modem) phaseConnected() {
 	m.state = Connected
 	m.stats.TxBitRate, m.stats.RxBitRate = m.txBitRate, m.txBitRate
-	if m.psk.bis != nil {
+	if m.cfg.Standard == V22bis || m.qam32 != nil {
 		m.event(RateNegotiated, nil).Value = float64(m.txBitRate)
 	}
 	m.event(TrainingCompleted, nil)

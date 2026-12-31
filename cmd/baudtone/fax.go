@@ -22,7 +22,7 @@ func runFax(args []string) error {
 	if send {
 		addr = "127.0.0.1:0"
 	}
-	sip := addSIPFlags(fs, addr)
+	sip := addSIPFlags(fs, addr, true)
 	relay := fs.Bool("t38", false, "use direct T.38 over UDPTL instead of G.711")
 	timeout := fs.Duration("timeout", 15*time.Minute, "maximum time including setup")
 	var cfg fax.Config
@@ -42,7 +42,7 @@ func runFax(args []string) error {
 		}
 		return err
 	}
-	if *timeout <= 0 || !sip.validCodec() {
+	if *timeout <= 0 || !sip.g711Only() {
 		return usage
 	}
 	if send {

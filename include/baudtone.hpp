@@ -51,6 +51,13 @@ public:
 
 class SIP : public Resource {
 public:
+    struct Codecs { std::string names; };
+    explicit SIP(Codecs codecs, const std::string& ip = "127.0.0.1", uint16_t port = 0,
+                 const std::string& user = "", const std::string& password = "") {
+        if (codecs.names.find('\0') != std::string::npos) throw std::invalid_argument("invalid codec list");
+        check(bt_phone_create_codecs(ip.c_str(), port, user.c_str(), password.c_str(),
+                                     codecs.names.c_str(), &handle_));
+    }
     explicit SIP(const std::string& ip = "127.0.0.1", uint16_t port = 0,
                  const std::string& user = "", const std::string& password = "",
                  bool mulaw = false) {

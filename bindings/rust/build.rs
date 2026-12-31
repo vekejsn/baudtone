@@ -47,6 +47,7 @@ fn build_archive() -> PathBuf {
         "modem.go",
         "phase.go",
         "v22bis.go",
+        "v32.go",
         "bindings/c",
         "include/baudtone.h",
         "codec",

@@ -18,7 +18,7 @@ fn filename(path: &Path) -> Result<CString> {
     string(path.to_str().ok_or(Error::Invalid)?)
 }
 
-/// Defaults to loopback, an ephemeral UDP port, PCMA and no credentials.
+/// Defaults to loopback, an ephemeral UDP port, PCMA then PCMU and no credentials.
 #[derive(Default)]
 pub struct PhoneConfig<'a> {
     pub bind_ip: &'a str,
@@ -42,18 +42,37 @@ pub struct Phone {
 
 impl Phone {
     pub fn new(config: PhoneConfig<'_>) -> Result<Self> {
+        Self::open(config, None)
+    }
+
+    /// Use an ordered codec list such as "PCMA,PCMU,G726-40" instead of mulaw.
+    pub fn with_codecs(config: PhoneConfig<'_>, codecs: &str) -> Result<Self> {
+        Self::open(config, Some(string(codecs)?))
+    }
+
+    fn open(config: PhoneConfig<'_>, codecs: Option<CString>) -> Result<Self> {
         let ip = string(config.bind_ip)?;
         let user = string(config.username)?;
         let password = string(config.password)?;
         let handle = Handle::create(|out| unsafe {
-            ffi::bt_phone_create(
-                ip.as_ptr(),
-                config.port,
-                user.as_ptr(),
-                password.as_ptr(),
-                config.mulaw.into(),
-                out,
-            )
+            match codecs {
+                Some(names) => ffi::bt_phone_create_codecs(
+                    ip.as_ptr(),
+                    config.port,
+                    user.as_ptr(),
+                    password.as_ptr(),
+                    names.as_ptr(),
+                    out,
+                ),
+                None => ffi::bt_phone_create(
+                    ip.as_ptr(),
+                    config.port,
+                    user.as_ptr(),
+                    password.as_ptr(),
+                    config.mulaw.into(),
+                    out,
+                ),
+            }
         })?;
         Ok(Self {
             handle: Arc::new(handle),
@@ -138,6 +157,16 @@ pub struct Call {
 }
 
 impl Call {
+    /// Negotiated RTP encoding name, independent of the modem bit rate.
+    pub fn audio_codec(&self) -> Result<String> {
+        let mut name = [0u8; 16];
+        status(unsafe {
+            ffi::bt_call_codec(self.handle.0, name.as_mut_ptr().cast(), name.len() as i32)
+        })?;
+        let len = name.iter().position(|&b| b == 0).ok_or(Error::Io)?;
+        String::from_utf8(name[..len].to_vec()).map_err(|_| Error::Io)
+    }
+
     /// Set a deadline relative to now for pending and future reads and writes.
     /// Zero clears it.
     pub fn set_deadline(&self, timeout_ms: u32) -> Result<()> {

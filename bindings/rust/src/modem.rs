@@ -9,6 +9,13 @@ pub enum Standard {
     V22 = 4,
     Bell212A = 5,
     V22bis = 6,
+    V32 = 7,
+    V32At4800 = 8,
+    V32bis = 9,
+    V32bisAt12000 = 10,
+    V32bisAt9600 = 11,
+    V32bisAt7200 = 12,
+    V32bisAt4800 = 13,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

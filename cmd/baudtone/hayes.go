@@ -27,7 +27,7 @@ func runHayes(args []string) error {
 	pty := fs.Bool("pty", false, "create a raw pseudo-terminal instead of stdin/stdout")
 	standard := standardFlag(fs, bt.V22)
 	fs.BoolVar(&cfg.ReverseChannels, "reverse", false, "reverse V.23 channels")
-	sip := addSIPFlags(fs, "127.0.0.1:5060")
+	sip := addSIPFlags(fs, "127.0.0.1:5060", false)
 	server := fs.String("server", "", "SIP host[:port] for numeric ATD destinations")
 	auto := fs.Int("auto-answer", 0, "answer after this many rings (0 for manual)")
 	if err := fs.Parse(args); err != nil {
@@ -36,7 +36,7 @@ func runHayes(args []string) error {
 		}
 		return err
 	}
-	if fs.NArg() != 0 || *auto < 0 || *auto > 255 || !sip.validCodec() {
+	if fs.NArg() != 0 || *auto < 0 || *auto > 255 {
 		return bt.ErrConfig
 	}
 	cfg.Standard = parseStandard(*standard)

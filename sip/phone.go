@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -16,7 +17,6 @@ import (
 	wire "github.com/emiago/sipgo/sip"
 
 	bt "baudtone"
-	"baudtone/codec/g711"
 	"baudtone/stream"
 )
 
@@ -24,11 +24,13 @@ type Config struct {
 	BindHost           string
 	BindPort           int
 	Username, Password string
-	MuLaw              bool // advertise PCMU instead of PCMA
+	MuLaw              bool     // prefer PCMU when Codecs is nil
+	Codecs             []string // ordered allowlist; nil offers PCMA and PCMU
 }
 
 type Phone struct {
 	cfg      Config
+	codecs   []media.Codec
 	ua       *sipgo.UserAgent
 	stack    *diago.Diago
 	incoming chan *Incoming
@@ -44,6 +46,10 @@ func New(c Config) (*Phone, error) {
 	if net.ParseIP(c.BindHost) == nil || c.BindPort < 0 || c.BindPort > 65535 {
 		return nil, bt.ErrConfig
 	}
+	codecs, err := c.audioCodecs()
+	if err != nil {
+		return nil, err
+	}
 	name := c.Username
 	if name == "" {
 		name = "baudtone"
@@ -53,22 +59,14 @@ func New(c Config) (*Phone, error) {
 		return nil, err
 	}
 	dg := diago.NewDiago(ua, diago.WithTransport(diago.Transport{Transport: "udp", BindHost: c.BindHost, BindPort: c.BindPort}),
-		diago.WithMediaConfig(diago.MediaConfig{Codecs: c.audioCodecs()}))
+		diago.WithMediaConfig(diago.MediaConfig{Codecs: codecs}))
 	ctx, cancel := context.WithCancel(context.Background())
-	p := &Phone{cfg: c, ua: ua, stack: dg, incoming: make(chan *Incoming), ctx: ctx, cancel: cancel}
+	p := &Phone{cfg: c, codecs: codecs, ua: ua, stack: dg, incoming: make(chan *Incoming), ctx: ctx, cancel: cancel}
 	if err := dg.ServeBackground(ctx, p.offer); err != nil {
 		p.Close()
 		return nil, err
 	}
 	return p, nil
-}
-
-func (c Config) audioCodecs() []media.Codec {
-	codec := media.CodecAudioAlaw
-	if c.MuLaw {
-		codec = media.CodecAudioUlaw
-	}
-	return []media.Codec{codec, media.CodecTelephoneEvent8000}
 }
 
 func (p *Phone) Close() error { p.cancel(); return p.ua.Close() }
@@ -77,7 +75,7 @@ func (p *Phone) offer(d *diago.DialogServerSession) {
 	if err := d.Ringing(); err != nil {
 		return
 	}
-	call := &Incoming{phone: p, dialog: d, audio: newAudio(d), offered: offeredCodecs(d.InviteRequest.Body())}
+	call := &Incoming{phone: p, dialog: d, audio: newAudio(d), offered: audioSDP(d.InviteRequest)}
 	select {
 	case <-p.ctx.Done():
 		return
@@ -186,7 +184,7 @@ func (i *Incoming) pickup(ctx context.Context, codecs []media.Codec) error {
 		return err
 	}
 	if len(codecs) == 0 {
-		return i.decline(488, "Not Acceptable Here", bt.ErrMode)
+		return i.decline(wire.StatusNotAcceptableHere, "Not Acceptable Here", bt.ErrMode)
 	}
 	if err := i.dialog.AnswerOptions(diago.AnswerOptions{Codecs: codecs}); err != nil {
 		close(i.audio.closed)
@@ -275,7 +273,7 @@ func (p *Phone) invite(ctx context.Context, target wire.Uri, clearMode bool, ima
 	}
 	if clearMode {
 		// Limit just this INVITE to transparent data, leaving the endpoint's
-		// G.711 defaults intact for concurrent tone and modem calls.
+		// audio preferences intact for concurrent tone and modem calls.
 		s, err := media.NewMediaSession(net.ParseIP(p.cfg.BindHost), 0)
 		if err != nil {
 			d.Close()
@@ -288,6 +286,9 @@ func (p *Phone) invite(ctx context.Context, target wire.Uri, clearMode bool, ima
 		Username: p.cfg.Username, Password: p.cfg.Password,
 		OnResponse: func(r *wire.Response) error {
 			provisional.Store(r.IsProvisional())
+			if r.IsSuccess() && imageSDP == nil && len(audioSDP(r)) == 0 {
+				return bt.ErrMode
+			}
 			return nil
 		},
 	}
@@ -315,6 +316,10 @@ func (p *Phone) invite(ctx context.Context, target wire.Uri, clearMode bool, ima
 		d.Close()
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		var response *sipgo.ErrDialogResponse
+		if errors.As(err, &response) && response.Res.StatusCode == wire.StatusNotAcceptableHere {
+			return nil, errors.Join(bt.ErrMode, err)
 		}
 		return nil, err
 	}
@@ -362,10 +367,10 @@ type audio struct {
 	reader    io.Reader
 	writer    io.Writer
 	props     diago.MediaProps
-	encode    func(int16) byte
-	decode    func(byte) int16
+	codec     packetCodec
 	rx        []byte
-	remaining []byte
+	decoded   []int16
+	remaining []int16
 	tx        [160]byte
 	events    *telephoneEvents
 }
@@ -376,7 +381,7 @@ func (a *audio) openRTP() error {
 	a.rx = make([]byte, media.RTPBufSize)
 	common := a.dialog.Media().MediaSession().CommonCodecs()
 	if _, ok := media.CodecAudioFromList(common); !ok {
-		return errors.New("sip: no common audio codec")
+		return bt.ErrMode
 	}
 	if codec, ok := telephoneCodec(common); ok {
 		a.events = newTelephoneEvents(codec.PayloadType)
@@ -393,16 +398,12 @@ func (a *audio) open() error {
 	if err := a.openRTP(); err != nil {
 		return err
 	}
-	switch a.props.Codec.PayloadType {
-	case 8:
-		a.encode, a.decode = g711.EncodeA, g711.DecodeA
-	case 0:
-		a.encode, a.decode = g711.EncodeMu, g711.DecodeMu
-	default:
-		return errors.New("sip: expected PCMA or PCMU")
-	}
-	return nil
+	var err error
+	a.codec, err = newPacketCodec(a.AudioCodec())
+	return err
 }
+
+func (a *audio) AudioCodec() string { return strings.ToUpper(a.props.Codec.Name) }
 
 // Modem calls are watched by stream.Conn.Run. Other media paths must also
 // release blocked RTP reads and the incoming handler on remote hangup.
@@ -421,6 +422,25 @@ func (a *audio) SampleRate() int      { return 8000 }
 func (a *audio) LocalAddr() net.Addr  { v, _ := net.ResolveUDPAddr("udp", a.props.Laddr); return v }
 func (a *audio) RemoteAddr() net.Addr { v, _ := net.ResolveUDPAddr("udp", a.props.Raddr); return v }
 func (a *audio) ReadPCM(ctx context.Context, pcm []int16) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Interrupt just the RTP read. Wait for the cancellation callback before
+	// clearing its deadline so it can't affect the next read on this call.
+	if ctx.Done() != nil && len(pcm) > len(a.remaining) {
+		session := a.dialog.Media().MediaSession()
+		stopped := make(chan struct{})
+		stop := context.AfterFunc(ctx, func() {
+			session.StopRTP(1, 0)
+			close(stopped)
+		})
+		defer func() {
+			if !stop() {
+				<-stopped
+				session.StartRTP(1)
+			}
+		}()
+	}
 	// Preserve packet boundaries until after payload classification. A
 	// four-byte telephone event is not four samples of companded audio.
 	for len(pcm) > 0 {
@@ -430,6 +450,9 @@ func (a *audio) ReadPCM(ctx context.Context, pcm []int16) error {
 			}
 			n, err := a.reader.Read(a.rx[:])
 			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				return err
 			}
 			h := a.dialog.Media().RTPPacketReader.PacketHeader
@@ -440,12 +463,15 @@ func (a *audio) ReadPCM(ctx context.Context, pcm []int16) error {
 			if h.PayloadType != a.props.Codec.PayloadType {
 				continue
 			}
-			a.remaining = a.rx[:n]
+			a.decoded, err = a.codec.decode(a.decoded[:0], a.rx[:n])
+			if err != nil {
+				// A partial G.726 codeword invalidates this packet. Never
+				// splice its leftover bits into the next RTP payload.
+				continue
+			}
+			a.remaining = a.decoded
 		}
-		n := min(len(a.remaining), len(pcm))
-		for i, x := range a.remaining[:n] {
-			pcm[i] = a.decode(x)
-		}
+		n := copy(pcm, a.remaining)
 		pcm = pcm[n:]
 		a.remaining = a.remaining[n:]
 	}
@@ -460,14 +486,15 @@ func (a *audio) WritePCM(ctx context.Context, pcm []int16) error {
 			return err
 		}
 	}
-	for i, x := range pcm {
-		a.tx[i] = a.encode(x)
-	}
-	n, err := a.writer.Write(a.tx[:])
+	packet, err := a.codec.encode(a.tx[:0], pcm)
 	if err != nil {
 		return err
 	}
-	if n != len(a.tx) {
+	n, err := a.writer.Write(packet)
+	if err != nil {
+		return err
+	}
+	if n != len(packet) {
 		return io.ErrShortWrite
 	}
 	return ctx.Err()

@@ -142,7 +142,7 @@ for the installed build.
 | `--bind IP:port` | Send `127.0.0.1:0`, receive `127.0.0.1:5060` | Local SIP address; `0` chooses an available port |
 | `--timeout DURATION` | `15m` | Positive duration including waiting for the call, setup and transfer |
 | `--username USER` | Empty | Outgoing digest user; set `BAUDTONE_SIP_PASSWORD` for the password |
-| `--codec pcma\|pcmu` | `pcma` | A-law or µ-law for G.711; use the same codec at both ends |
+| `--codec` | `pcma,pcmu` | G.711 preference order. Use `pcma` or `pcmu` alone to require A-law or µ-law. |
 | `--t38` | Off | Start directly in T.38 mode |
 | `--max-rate BPS` | `0` (automatic) | Both roles: `2400`, `4800`, `9600`, `14400`. Send also accepts `7200`, `12000` |
 | `--no-v17` | Off | Limit negotiation to V.29 and V.27ter |
@@ -176,7 +176,7 @@ writing its local file.
 |---|---|
 | Receiver exits before ringing | Check that the parent directory exists and the output filename is unused. |
 | Caller times out before answer | Confirm the receiver is ready, the URI uses the receiver's SIP port, and both hosts bind reachable IPs. |
-| SIP 488 or incompatible media | Check `--t38` on both sides. For G.711, match `--codec`; for T.38, check the initial image offer. |
+| SIP 488 or incompatible media | Check `--t38` on both sides. For G.711, permit a common codec; for T.38, check the initial image offer. |
 | Call answers but training fails | Check both media directions. For G.711, avoid transcoding and silence suppression. Retry with `--no-v17 --max-rate 9600`. |
 | Pages fail on an older peer | Try `--mh` first. Use `--no-ecm` only to isolate compatibility problems; it removes frame-level recovery. |
 | Unsupported document | Check the TIFF limits, source type and page resolution. A peer may also refuse fine resolution. |

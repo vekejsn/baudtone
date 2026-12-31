@@ -35,6 +35,7 @@ a guide specifies a different directory.
 |---|---|
 | Recover bytes from a recording | [WAV workflow](cli.md#wav-files) |
 | Compare modems under noise, delay or drift | [Benchmark](cli.md#reproduce-a-noisy-line) · [Go line simulator](cli.md#simulation-in-go) |
+| Test G.726 or G.722 audio | [Line codecs](cli.md#line-codecs) · [Encode and decode packets in Go](go.md#adpcm-packets) |
 | Dial, answer or route a SIP call | [Two-terminal example](sip.md#local-data-call) · [Offer routing](sip.md#choose-the-call-type) |
 | Connect a serial application to SIP | [PTY setup](hayes.md#connect-two-local-clients) · [AT commands](hayes.md#at-command-reference) |
 | Generate or detect keypad digits | [WAV](cli.md#keypad-audio) · [In-band and RTP signaling](sip.md#keypad-signaling) |

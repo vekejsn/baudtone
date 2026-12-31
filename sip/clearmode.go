@@ -4,55 +4,13 @@ import (
 	"context"
 	"io"
 	"net"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/emiago/diago/media"
-	"github.com/emiago/diago/media/sdp"
 
 	bt "baudtone"
 )
-
-// Inspect the offer while the call is ringing. Diago does the actual SDP
-// negotiation when we answer, restricted to the requested media path.
-func offeredCodecs(body []byte) []media.Codec {
-	sd := sdp.SessionDescription{}
-	if sdp.Unmarshal(body, &sd) != nil {
-		return nil
-	}
-	md, err := sd.MediaDescription("audio")
-	if err != nil || md.Port <= 0 || md.Port > 65535 || md.Proto != "RTP/AVP" {
-		return nil
-	}
-	attrs := sd.Values("a")
-	// Diago emits one entry per matching rtpmap. Decline ambiguous mappings.
-	seen := make(map[string]bool)
-	for _, a := range attrs {
-		if strings.HasPrefix(a, "rtpmap:") {
-			pt, _, _ := strings.Cut(a, " ")
-			if seen[pt] {
-				return nil
-			}
-			seen[pt] = true
-		}
-	}
-	codecs := make([]media.Codec, len(md.Formats))
-	n, _ := media.CodecsFromSDPRead(md.Formats, attrs, codecs)
-	return codecs[:n]
-}
-
-func (i *Incoming) audioCodecs() []media.Codec {
-	codecs := i.phone.cfg.audioCodecs()
-	if !slices.Contains(i.offered, codecs[0]) {
-		return nil
-	}
-	if event, ok := telephoneCodec(i.offered); ok {
-		codecs[1] = event
-		return codecs
-	}
-	return codecs[:1]
-}
 
 func clearCodec(pt byte) media.Codec {
 	return media.Codec{Name: "CLEARMODE", PayloadType: pt, SampleRate: 8000, NumChannels: 1, SampleDur: 20 * time.Millisecond}

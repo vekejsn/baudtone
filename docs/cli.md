@@ -21,7 +21,7 @@ arguments. A nonzero exit status indicates an error.
 | `loopback [flags]`, `benchmark [flags]` | Exchange seeded payloads across a simulated line |
 | `encode [flags] input.bin output.wav` | Record one transmitter |
 | `decode [flags] input.wav [output.bin]` | Recover bytes, writing to stdout if no output path is given |
-| `analyze input.wav` | Try all standard and sender-role combinations |
+| `analyze input.wav` | Try all recording profiles and both sender roles |
 | `dtmf generate [flags] digits output.wav`, `dtmf detect input.wav` | Generate or detect keypad audio |
 | `hayes [flags]` | [Connect a serial client over SIP](hayes.md) |
 | `fax send [flags] input.tiff`, `fax receive [flags]` | [Send or receive a Group 3 document](fax.md#cli-reference) |
@@ -31,12 +31,19 @@ arguments. A nonzero exit status indicates an error.
 ```sh
 build/baudtone loopback --standard v22bis --link v42bis
 build/baudtone loopback --standard v22bis --peer v22
+build/baudtone loopback --standard v32 --peer v32-4800
+build/baudtone loopback --standard v32 --echo 0.35 --echo-delay 20ms
+build/baudtone loopback --standard v32bis --link v42bis
+build/baudtone loopback --standard v32bis --peer v32bis-12000
+build/baudtone loopback --standard v32bis --peer v32
 ```
 
 The first command should report `2400/2400 bps`, `4096 bits, 0 errors`
 and `V.42bis TX/RX: true/true`. The second shows fallback to
 `1200/1200 bps`. The default 256 bytes go **each way**, so the total
 is 256 × 2 × 8 bits. A payload mismatch produces a nonzero exit status.
+The last three commands negotiate 14400, 12000 and 9600 bit/s on a
+clean line. With noise, V.32bis may choose a lower rate during training.
 
 ### Reproduce a noisy line
 
@@ -56,17 +63,19 @@ Keep the seed fixed and vary one impairment to compare runs.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--standard` | `v21` | `v21`, `v23`, `bell103`, `v22`, `bell212a` or `v22bis` |
+| `--standard` | `v21` | `v21`, `v23`, `bell103`, `v22`, `bell212a`, `v22bis`, `v32`, `v32-4800`, `v32bis` or a [capped V.32bis profile](modem.md#training-and-fallback) |
 | `--peer` | Caller standard | Answerer's standard |
 | `--reverse` | Off | Swap the V.23 channels on both modems |
 | `--link` | `off` | `v42` requires LAPM; `v42bis` also offers compression |
 | `--rate` | `8000` | PCM sample rate in Hz |
 | `--bytes` | `256` | Bytes per direction, 1–1,048,576 |
-| `--codec` | `linear` | Linear PCM, `pcma` (A-law) or `pcmu` (µ-law) |
+| `--codec` | `linear` | Linear PCM, `pcma` (A-law), `pcmu` (µ-law) or a [G.726 or G.722 profile](#line-codecs) |
 | `--snr` | `0` | Signal-relative noise in dB; zero disables noise |
 | `--shift` | `0` | Frequency shift in Hz |
 | `--drift` | `0` | Clock drift in parts per million |
 | `--delay` | `0` | One-way delay, e.g. `30ms` |
+| `--echo` | `0` | Local echo amplitude as a fraction of transmitted PCM |
+| `--echo-delay` | `0` | Delay before the local echo returns, e.g. `20ms` |
 | `--seed` | `1` | Seed for both payloads and line noise |
 
 The reported bit error rate (BER) compares bytes at the same offset.
@@ -75,7 +84,39 @@ shift the rest of the payload, so a large BER can reflect a framing
 problem. With LAPM, compare `bad frames` with the final payload error
 count. Random benchmark bytes rarely compress well.
 
+### Line codecs
+
+`loopback` and `benchmark` encode and decode the audio once in each
+direction. The suffix selects the codec bit rate in kbit/s. `--rate`
+sets the PCM sample rate in Hz. The modems negotiate their own data rate.
+
+| Codec | `--codec` | `--rate` |
+|---|---|---|
+| G.726 | `g726-16`, `g726-24`, `g726-32` (alias `g726`), `g726-40` | `8000` |
+| G.722 | `g722-48`, `g722-56`, `g722-64` (alias `g722`) | `8000` for the lower band, `16000` for both bands |
+
+```sh
+build/baudtone loopback --standard v32bis --codec g726-40 --bytes 8192
+build/baudtone loopback --standard v32bis-9600 --codec g726-32 --bytes 8192
+build/baudtone loopback --standard v22bis --codec g722-64 --rate 16000
+```
+
+In the first test, V.32bis carried 131072 bits at 14400 bit/s without
+errors. Changing only the codec to `g726-32` produced errors at 12000
+bit/s. The second command caps the modem at 9600 bit/s and passed with
+the same payload. V.32 and V.32bis require 8 kHz, so the wideband
+example uses V.22bis.
+
+In Go, set `simulation.Config.Codec` to `simulation.G726_40`,
+`simulation.G722_64` or another [profile](../simulation/codec.go).
+`simulation.ParseCodec` accepts the CLI names. At 16 kHz, the G.722
+path buffers one sample to form pairs in addition to the filter delay.
+For SIP calls, see [codec negotiation](sip.md#codec-negotiation).
+
 ## WAV files
+
+V.32 and V.32bis require two live PCM channels at 8000 Hz. The WAV
+commands support the other standards; `analyze` skips these profiles.
 
 Use fresh filenames. The CLI creates new outputs and refuses to replace
 existing files. This example records the 1200 bit/s answer channel of V.23:

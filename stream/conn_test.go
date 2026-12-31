@@ -126,6 +126,69 @@ func TestDrainBehindBlockedWrite(t *testing.T) {
 	<-stopped
 }
 
+type observedDrain struct {
+	bt.Modem
+	entered chan struct{}
+}
+
+func (m observedDrain) TxIdle() bool {
+	select {
+	case m.entered <- struct{}{}:
+	default:
+	}
+	return m.Modem.TxIdle()
+}
+
+func TestWriteDeadlineBehindDrain(t *testing.T) {
+	m, err := bt.New(bt.Config{Standard: bt.V21})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered := make(chan struct{}, 1)
+	c := stream.New(observedDrain{m, entered}, &blocked{closed: make(chan struct{})})
+	defer c.Close()
+	if _, err := c.Write([]byte("queued")); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	drained := make(chan error, 1)
+	go func() { drained <- c.Drain(ctx) }()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("Drain did not acquire the writer")
+	}
+
+	writes := make(chan error, 2)
+	for range cap(writes) {
+		go func() { _, err := c.Write([]byte("x")); writes <- err }()
+	}
+	if err := c.SetWriteDeadline(time.Now().Add(20 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	for range cap(writes) {
+		select {
+		case err := <-writes:
+			if !errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Fatalf("queued write: %v", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("Write blocked behind Drain past its deadline")
+		}
+	}
+	cancel()
+	if err := <-drained; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Drain should use its own context: %v", err)
+	}
+	if err := c.SetWriteDeadline(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Write([]byte("resumed")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestBlockedIO(t *testing.T) {
 	m, err := bt.New(bt.Config{Standard: bt.V21, BufferSize: 1})
 	if err != nil {

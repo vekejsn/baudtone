@@ -31,7 +31,30 @@ const (
 	V22
 	Bell212A
 	V22bis
+	V32
+	V32At4800
+	V32bis
+	V32bisAt12000
+	V32bisAt9600
+	V32bisAt7200
+	V32bisAt4800
 )
+
+// V.32bis profiles advertise all supported rates up to the cap.
+// The two legacy V.32 profiles never advertise the bis extension.
+var v32Profiles = map[Standard]struct {
+	name    string
+	maxRate int
+	bis     bool
+}{
+	V32:           {"v32", 9600, false},
+	V32At4800:     {"v32-4800", 4800, false},
+	V32bis:        {"v32bis", 14400, true},
+	V32bisAt12000: {"v32bis-12000", 12000, true},
+	V32bisAt9600:  {"v32bis-9600", 9600, true},
+	V32bisAt7200:  {"v32bis-7200", 7200, true},
+	V32bisAt4800:  {"v32bis-4800", 4800, true},
+}
 
 func (s Standard) String() string {
 	switch s {
@@ -47,6 +70,9 @@ func (s Standard) String() string {
 		return "bell212a"
 	case V22bis:
 		return "v22bis"
+	}
+	if profile, ok := v32Profiles[s]; ok {
+		return profile.name
 	}
 	return "unknown"
 }
@@ -118,7 +144,7 @@ var (
 	ErrMode         = errors.New("baudtone: wrong stream mode")
 )
 
-// Channel describes either an FSK mark/space pair or a DPSK carrier.
+// Channel describes either an FSK mark/space pair or a modulated carrier.
 type Channel struct {
 	Baud, BitRate        int
 	Mark, Space, Carrier int
@@ -147,8 +173,12 @@ func (c Config) Channels() (tx, rx Channel, err error) {
 			tx.BitRate, rx.BitRate = qam.BitRate, qam.BitRate
 		}
 	default:
-		err = ErrConfig
-		return
+		profile, ok := v32Profiles[c.Standard]
+		if !ok {
+			return tx, rx, ErrConfig
+		}
+		tx = Channel{Baud: 2400, BitRate: profile.maxRate, Carrier: 1800}
+		rx = tx
 	}
 	if tx.Carrier == 0 {
 		tx.BitRate, rx.BitRate = tx.Baud, rx.Baud
@@ -172,12 +202,21 @@ func (c *Config) defaults() error {
 	if c.SampleRate == 0 {
 		c.SampleRate = 8000
 	}
+	_, isV32 := v32Profiles[c.Standard]
+	if isV32 {
+		if c.SampleRate != 8000 || c.Training.Immediate || c.Training.BypassHandshake {
+			return ErrConfig
+		}
+		if c.Role == Answer && c.Training.AnswerTone == 0 {
+			c.Training.AnswerTone = 3300 * time.Millisecond
+		}
+	}
 	if c.Serial == (SerialConfig{}) {
 		c.Serial = Serial8N1()
 	}
 	if c.Link != NoLink && (c.Link > V42bis || c.RawBits || c.Serial != Serial8N1() ||
 		c.Training.BypassHandshake || c.Training.Immediate ||
-		c.Standard != V22 && c.Standard != V22bis && c.Standard != Bell212A) {
+		c.Standard != V22 && c.Standard != V22bis && c.Standard != Bell212A && !isV32) {
 		return ErrConfig
 	}
 	if c.BufferSize == 0 {

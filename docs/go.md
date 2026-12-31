@@ -164,6 +164,57 @@ Call `conn.SetDeadline` for stream I/O, `conn.Drain(ctx)` after the last
 write and `conn.Close()` to release both resources. See
 [stream completion](sip.md#deadlines-and-delivery) for what `Drain` guarantees.
 
+## ADPCM packets
+
+[`baudtone/codec/g726`](../codec/g726/g726.go) accepts 8 kHz mono PCM.
+[`baudtone/codec/g722`](../codec/g722/g722.go) uses 16 kHz for its
+wideband packet API. Both use `[]int16` and take bit rates in bit/s.
+Keep one encoder and one decoder per direction across successive packets.
+Creating new ones resets the predictors.
+
+| Package | Bit rates | Samples per 20 ms | Bytes per 20 ms |
+|---|---|---:|---|
+| `g726` | 16000, 24000, 32000, 40000 | 160 | 40, 60, 80, 100 |
+| `g722` | 48000, 56000, 64000 | 320 | 120, 140, 160 |
+
+For example, after importing `baudtone/codec/g726`, use this inside
+a function returning `error` with `blocks` containing 160 samples each:
+
+```go
+enc, err := g726.NewEncoder(40000)
+if err != nil {
+    return err
+}
+dec, err := g726.NewDecoder(40000)
+if err != nil {
+    return err
+}
+packet := make([]byte, 0, 100)
+pcm := make([]int16, 0, 160)
+for _, block := range blocks {
+    packet, err = enc.Encode(packet[:0], block)
+    if err != nil {
+        return err
+    }
+    pcm, err = dec.Decode(pcm[:0], packet)
+    if err != nil {
+        return err
+    }
+    // Consume pcm before the next iteration reuses its buffer.
+}
+```
+
+Both methods append to the destination. Packets must end on both a
+codeword and a byte boundary. Incomplete input returns an error before
+the codec advances. G.726 defaults to RFC 3551 packing, least significant
+bits first. Set `enc.AAL2` and `dec.AAL2` to `true` for most significant
+bits first. G.722 packs 6- and 7-bit words low bits first and stores each
+8-bit word in one byte.
+
+For unpacked codewords, G.726 has `EncodeSample` and `DecodeSample`.
+G.722 has `EncodePair` and `DecodePair` for 16 kHz PCM. Use `EncodeLow`
+and `DecodeLow` for one 8 kHz sample per word with no upper-band audio.
+
 ## Handle modem errors
 
 | Error | Action |

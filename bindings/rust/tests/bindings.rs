@@ -8,14 +8,20 @@ use std::thread;
 
 #[test]
 fn negotiated_fallback_and_events() -> baudtone::Result<()> {
+    check_link(Standard::V22bis, Standard::V22, 1200)?;
+    check_link(Standard::V32bis, Standard::V32bis, 14400)?;
+    check_link(Standard::V32bis, Standard::V32bisAt12000, 12000)
+}
+
+fn check_link(calling: Standard, answering: Standard, rate: u32) -> baudtone::Result<()> {
     let config = Config {
-        standard: Standard::V22bis,
+        standard: calling,
         link: Link::V42bis,
         ..Config::default()
     };
     let caller = Modem::new(config)?;
     let answer = Modem::new(Config {
-        standard: Standard::V22,
+        standard: answering,
         role: Role::Answer,
         ..config
     })?;
@@ -39,8 +45,8 @@ fn negotiated_fallback_and_events() -> baudtone::Result<()> {
     assert_eq!(used, data.len());
     assert_eq!(received, data);
     assert!(caller.carrier()?);
-    assert_eq!(caller.tx_bit_rate()?, 1200);
-    assert_eq!(answer.rx_bit_rate()?, 1200);
+    assert_eq!(caller.tx_bit_rate()?, rate);
+    assert_eq!(answer.rx_bit_rate()?, rate);
     assert_eq!(answer.stats()?.rx_bytes, data.len() as u64);
     assert!(caller.link_stats()?.tx_compression);
     assert!(answer.link_stats()?.rx_compression);
@@ -52,7 +58,7 @@ fn negotiated_fallback_and_events() -> baudtone::Result<()> {
             negotiated = Some(event.value);
         }
     }
-    assert_eq!(negotiated, Some(1200.0));
+    assert_eq!(negotiated, Some(f64::from(rate)));
     caller.hangup()?;
     assert_eq!(caller.write(b"x"), Err(Error::NoCarrier));
     caller.reset()?;
@@ -120,8 +126,11 @@ fn sip_stream_keeps_phones_alive() -> Result<(), Box<dyn std::error::Error>> {
     };
     let incoming = thread::spawn(move || server.accept(config, 8000));
     let uri = format!("sip:modem@127.0.0.1:{port}");
-    let mut a = Phone::new(PhoneConfig::default())?.dial(&uri, config, 8000)?;
+    let mut a =
+        Phone::with_codecs(PhoneConfig::default(), "G722,PCMU")?.dial(&uri, config, 8000)?;
     let mut b = incoming.join().unwrap()?;
+    assert_eq!(a.audio_codec()?, "PCMU");
+    assert_eq!(b.audio_codec()?, "PCMU");
     a.set_deadline(5000)?;
     b.set_deadline(5000)?;
     assert_eq!(a.tx_bit_rate()?, b.rx_bit_rate()?);

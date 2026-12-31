@@ -39,6 +39,12 @@ directions should switch to 1200 bit/s:
 build/baudtone loopback --standard v22bis --peer v22
 ```
 
+For full-duplex V.32bis at 14400 bit/s with delayed local echo:
+
+```sh
+build/baudtone loopback --standard v32bis --echo 0.35 --echo-delay 20ms
+```
+
 ## Choose an interface
 
 | What you have | Start with | What you get |
@@ -74,9 +80,10 @@ for native compiler flags.
 
 | Area | Support | Details |
 |---|---|---|
-| Data modems | V.21, V.23 in either direction, Bell 103, V.22, Bell 212A, V.22bis | [Rates and frequencies](docs/modem.md#standards-and-channels) |
+| Data modems | V.21, V.23 in either direction, Bell 103, V.22, Bell 212A, V.22bis, V.32 and V.32bis up to 14400 bit/s | [Rates and frequencies](docs/modem.md#standards-and-channels) |
 | Reliable data | V.42 LAPM, optional V.42bis compression | [Link requirements](docs/modem.md#v42-and-v42bis) |
-| SIP media | PCMA, PCMU, RFC 4733, RFC 4040 CLEARMODE, direct T.38 | [Call types](docs/sip.md#choose-the-call-type) |
+| Go audio codecs and simulated lines | G.711 A-law and µ-law, G.726 at 16/24/32/40 kbit/s, G.722 at 48/56/64 kbit/s | [Go packet API](docs/go.md#adpcm-packets) · [Test a codec](docs/cli.md#line-codecs) |
+| SIP media | PCMA and PCMU by default, optional G.726 and G.722, RFC 4733, RFC 4040 CLEARMODE, direct T.38 | [Codec negotiation](docs/sip.md#codec-negotiation) · [Call types](docs/sip.md#choose-the-call-type) |
 | Group 3 fax | V.27ter, V.29, V.17 up to 14400 bit/s, MH/MR/MMR and ECM | [Negotiation](docs/fax.md#fax-negotiation) |
 
 T.38 requires an initial SIP image offer. For a route that starts in
@@ -89,11 +96,13 @@ CGO_ENABLED=0 go test ./...
 make check
 make check-rust
 make interop
+make interop-dmodem
 ```
 
 `make check` runs Go race tests, native loopbacks and Python tests.
 Run `make check-rust` with Rust 1.72+ to test the Rust bindings.
-`make interop` adds independent SpanDSP checks. See
+`make interop` adds independent SpanDSP checks. `make interop-dmodem`
+tests V.22bis, V.32 and V.32bis against the standalone C++ D-Modem peer. See
 [test prerequisites and coverage](docs/verification.md) for what each
 suite exercises.
 

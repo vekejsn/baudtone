@@ -99,7 +99,7 @@ func (a *audio) ReadDTMF(ctx context.Context) (byte, error) {
 	}
 }
 
-// tick runs just before the regular 20 ms G.711 packet. Interleave event
+// tick runs just before the regular 20 ms audio packet. Interleave event
 // packets on the same SSRC and sequence counter without pausing the carrier.
 func (e *telephoneEvents) tick(w *media.RTPPacketWriter) error {
 	if len(e.current.keys) == 0 {

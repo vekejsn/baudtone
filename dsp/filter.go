@@ -32,3 +32,8 @@ func (f *Correlator) Push(x float64) float64 {
 	}
 	return f.scale * (real(f.sum)*real(f.sum) + imag(f.sum)*imag(f.sum))
 }
+
+// Phasor returns the complex amplitude in the current window.
+func (f *Correlator) Phasor() complex128 {
+	return f.sum * complex(2/float64(len(f.window)), 0)
+}

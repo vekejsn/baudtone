@@ -41,8 +41,9 @@ func Run(ctx context.Context, call Call) (result Result, err error) {
 		call.Timeout = 30 * time.Second
 	}
 	limit := int64(call.Timeout/time.Second)*int64(rate) + int64(call.Timeout%time.Second)*int64(rate)/1e9
-	// Fit every decoded frame into the smallest queue even at 2400 bps.
-	block := min(rate/50, rate/2400*min(ac.BufferSize, bc.BufferSize, 10)*6)
+	// A V.32bis decision can deliver six bits at once. Allow at most one
+	// symbol per available queue slot, even for the shortest serial frame.
+	block := min(rate/50, rate/2400*min(ac.BufferSize, bc.BufferSize, 100))
 	x, y := make([]int16, block), make([]int16, block)
 	buf := make([]byte, block)
 	if ac.Link != bt.NoLink || bc.Link != bt.NoLink {

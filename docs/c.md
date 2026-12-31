@@ -144,7 +144,8 @@ the remaining suffix. `bt_read` returns zero for an empty queue.
 
 1. Call `bt_phone_create("127.0.0.1", port, "", "", 0, &phone)`.
    Use a fixed listening port or zero for an outgoing endpoint. The last
-   input selects PCMA (`0`) or PCMU (`1`).
+   input prefers PCMA (`0`) or PCMU (`1`) and permits both. Use
+   [`bt_phone_create_codecs`](sip.md#codec-negotiation) for an explicit list.
 2. With `cfg.standard = BT_V22BIS`, call
    `bt_dial_link(phone, uri, &cfg, BT_V42BIS, 30000, &call)` or
    `bt_accept_link(phone, &cfg, BT_V42BIS, 30000, &call)`.

@@ -9,7 +9,7 @@ import (
 	"baudtone/dtmf"
 )
 
-// ToneCall runs full-duplex G.711 without training a modem. In-band keys
+// ToneCall runs full-duplex audio without training a modem. In-band keys
 // and negotiated RTP telephone events have independent receive queues.
 type ToneCall struct {
 	a    *audio
@@ -59,6 +59,7 @@ func (p *Phone) startTones(a *audio) (*ToneCall, error) {
 
 func (c *ToneCall) Done() <-chan struct{} { return c.a.closed }
 func (c *ToneCall) Close() error          { return c.a.Close() }
+func (c *ToneCall) AudioCodec() string    { return c.a.AudioCodec() }
 
 // ReadDTMF receives an RTP telephone event, or ErrMode if not negotiated.
 func (c *ToneCall) ReadDTMF(ctx context.Context) (byte, error) {

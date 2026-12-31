@@ -8,13 +8,18 @@ from pathlib import Path
 import baudtone as bt
 
 
-@contextmanager
-def local_call(standard, timeout_ms, *, mulaw=False, link=bt.LINK_OFF):
+def local_port():
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+        return probe.getsockname()[1]
+
+
+@contextmanager
+def local_call(standard, timeout_ms, *, mulaw=False, link=bt.LINK_OFF, codecs=None):
+    port = local_port()
     uri = f"sip:modem@127.0.0.1:{port}"
-    with bt.SIP(port=port, mulaw=mulaw) as server, bt.SIP(mulaw=mulaw) as client:
+    with bt.SIP(port=port, mulaw=mulaw, codecs=codecs) as server, \
+            bt.SIP(mulaw=mulaw, codecs=codecs) as client:
         with ThreadPoolExecutor(max_workers=1) as pool:
             incoming = pool.submit(server.accept, standard, timeout_ms, link=link)
             with client.dial(uri, standard, timeout_ms, link=link) as a, incoming.result() as b:
@@ -22,6 +27,17 @@ def local_call(standard, timeout_ms, *, mulaw=False, link=bt.LINK_OFF):
 
 
 class ModemTest(unittest.TestCase):
+    def test_incompatible_codecs(self):
+        port = local_port()
+        with bt.SIP(port=port, codecs=["pcma"]) as server, bt.SIP(codecs=["pcmu"]) as client, \
+                ThreadPoolExecutor(max_workers=1) as pool:
+            incoming = pool.submit(server.accept, bt.V21, 3000)
+            with self.assertRaises(OSError) as dial:
+                client.dial(f"sip:modem@127.0.0.1:{port}", bt.V21, 3000)
+            with self.assertRaises(OSError) as accept:
+                incoming.result()
+            self.assertEqual((dial.exception.errno, accept.exception.errno), (-6, -6))  # BT_WRONG_MODE
+
     def test_fax_files(self):
         with tempfile.TemporaryDirectory() as directory, bt.SIP() as phone:
             path = Path(directory) / "fax.tiff"
@@ -48,7 +64,8 @@ class ModemTest(unittest.TestCase):
             self.assertEqual(result, "55#A")
 
     def test_compressed_call(self):
-        with local_call(bt.V22BIS, 7000, link=bt.V42BIS) as (a, b):
+        with local_call(bt.V22BIS, 7000, link=bt.V42BIS, codecs=["g726-40", "pcma"]) as (a, b):
+            self.assertEqual((a.audio_codec, b.audio_codec), ("G726-40", "G726-40"))
             data = b"hello\x00\xff" * 140
             b.deadline(5000)
             self.assertEqual(a.write(data), len(data))
@@ -72,6 +89,7 @@ class ModemTest(unittest.TestCase):
 
     def test_sip(self):
         with local_call(bt.BELL103, 5000, mulaw=True) as (a, b):
+            self.assertEqual(a.audio_codec, "PCMU")
             b.deadline(2000)
             self.assertEqual(a.write(b"\xff"), 1)
             b.send_dtmf("*", 1000)

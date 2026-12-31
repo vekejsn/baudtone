@@ -7,16 +7,7 @@ import (
 	"math/rand"
 	"time"
 
-	"baudtone/codec/g711"
 	"baudtone/dsp"
-)
-
-type Codec uint8
-
-const (
-	Linear Codec = iota
-	PCMA
-	PCMU
 )
 
 type Outage struct{ Start, Duration time.Duration }
@@ -48,6 +39,7 @@ type path struct {
 	offset, gain, noise, power float64
 	prev, hp, lp, alpha, beta  float64
 	shift                      *shifter
+	transcode                  func(int16) int16
 	lost                       bool
 }
 
@@ -62,16 +54,28 @@ func NewLine(c Config) (*Line, error) {
 	}
 	if c.SampleRate < 8000 || c.SampleRate > 192000 || c.Delay < 0 || c.Delay > 5*time.Second ||
 		c.EchoDelay < 0 || c.EchoDelay > 5*time.Second || c.Jitter < 0 || c.Jitter > time.Second ||
-		c.PacketLoss < 0 || c.PacketLoss > 1 || c.Codec > PCMU || math.Abs(c.ClockDriftPPM) > 10000 {
+		c.PacketLoss < 0 || c.PacketLoss > 1 || math.Abs(c.ClockDriftPPM) > 10000 {
 		return nil, errors.New("simulation: invalid line configuration")
 	}
 	c.Interruptions = append([]Outage(nil), c.Interruptions...)
-	return &Line{a: newPath(c, c.Seed), b: newPath(c, c.Seed+1)}, nil
+	a, err := newPath(c, c.Seed)
+	if err != nil {
+		return nil, err
+	}
+	b, err := newPath(c, c.Seed+1)
+	if err != nil {
+		return nil, err
+	}
+	return &Line{a: a, b: b}, nil
 }
 
-func newPath(c Config, seed int64) path {
+func newPath(c Config, seed int64) (path, error) {
+	transcode, err := c.Codec.newChannel(c.SampleRate)
+	if err != nil {
+		return path{}, err
+	}
 	r := float64(c.SampleRate)
-	p := path{c: c, rng: rand.New(rand.NewSource(seed)), gain: math.Pow(10, -c.AttenuationDB/20),
+	p := path{c: c, transcode: transcode, rng: rand.New(rand.NewSource(seed)), gain: math.Pow(10, -c.AttenuationDB/20),
 		offset: c.Delay.Seconds() * r, echo: make([]float64, 1+int(c.EchoDelay.Seconds()*r)),
 		alpha: math.Exp(-2 * math.Pi * 300 / r), beta: 1 - math.Exp(-2*math.Pi*3400/r)}
 	if c.ClockDriftPPM < 0 {
@@ -84,7 +88,7 @@ func newPath(c Config, seed int64) path {
 	if c.FrequencyShift != 0 {
 		p.shift = newShifter(r, c.FrequencyShift)
 	}
-	return p
+	return p, nil
 }
 
 // Process replaces each endpoint's outgoing block with its incoming audio.
@@ -122,11 +126,8 @@ func (p *path) next(x, local float64) int16 {
 		x = p.shift.next(x)
 	}
 	x *= p.gain
-	switch c.Codec {
-	case PCMA:
-		x = float64(g711.DecodeA(g711.EncodeA(dsp.Clip(x))))
-	case PCMU:
-		x = float64(g711.DecodeMu(g711.EncodeMu(dsp.Clip(x))))
+	if p.transcode != nil {
+		x = float64(p.transcode(dsp.Clip(x)))
 	}
 	n := int64(len(p.delay))
 	p.delay[p.tick%n] = x

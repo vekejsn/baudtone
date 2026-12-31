@@ -7,6 +7,7 @@ import (
 
 	"baudtone/dsp"
 	"baudtone/modulation/fsk"
+	"baudtone/modulation/v32"
 	"baudtone/serial"
 	"baudtone/v42"
 )
@@ -63,6 +64,8 @@ type session struct {
 	tx                                              fsk.Transmitter
 	rx                                              fsk.Receiver
 	psk                                             *phaseSession
+	qam32                                           *v32.Pump
+	tail                                            uint64
 	link                                            *v42.Link
 	txBitRate                                       int
 	rxChannel                                       Channel
@@ -117,7 +120,15 @@ func (m *modem) reset() {
 		if c.Link != NoLink {
 			m.link = v42.New(c.Role == Originate, c.Link == V42bis)
 		}
-		m.initPhase(tx, rx)
+		if profile, ok := v32Profiles[c.Standard]; ok {
+			newPump := v32.New
+			if profile.bis {
+				newPump = v32.NewBis
+			}
+			m.qam32 = newPump(c.Role == Originate, tx.BitRate, m.tonePeak, m.threshold, int64(m.delay), int64(m.toneEnd-m.delay))
+		} else {
+			m.initPhase(tx, rx)
+		}
 		return
 	}
 	m.tx = fsk.NewTransmitter(c.SampleRate, fsk.Channel{Baud: tx.Baud, Mark: tx.Mark, Space: tx.Space}, c.TxLevelDBm0)
@@ -143,6 +154,11 @@ func (m *modem) Stats() Stats {
 	s := m.stats
 	if m.link != nil {
 		s.Link = m.link.Stats()
+	}
+	if m.qam32 != nil {
+		s.SignalLevelDBm0 = dsp.DBm0(m.qam32.Power())
+		s.Constellation, s.Equalizer, s.FrequencyOffset, s.SNR = m.qam32.Diagnostics()
+		return s
 	}
 	if m.psk != nil {
 		s.SignalLevelDBm0 = dsp.DBm0(m.psk.rx.Power)
@@ -287,7 +303,7 @@ func (m *modem) TxIdle() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.output.n == 0 && !m.sending && m.pendingBreak == 0 && m.breakBits == 0 &&
-		(m.psk == nil || m.stats.TxSamples >= m.psk.tail) && (m.link == nil || m.link.Idle())
+		m.stats.TxSamples >= m.tail && (m.link == nil || m.link.Idle())
 }
 
 func (m *modem) source(dst []byte) int {
@@ -387,6 +403,8 @@ func (m *modem) Transmit(dst []int16) error {
 	}
 	for i := range dst {
 		switch {
+		case m.qam32 != nil:
+			dst[i] = m.qam32.Next(m.v32Bit)
 		case m.psk != nil:
 			dst[i] = m.transmitPhase()
 		case m.stats.TxSamples < m.delay:
@@ -444,6 +462,12 @@ func (m *modem) Receive(src []int16) error {
 	}
 	for _, x := range src {
 		m.stats.RxSamples++
+		if m.qam32 != nil {
+			if err := m.receiveV32(x); err != nil {
+				return err
+			}
+			continue
+		}
 		if m.psk != nil {
 			if err := m.receivePhase(x); err != nil {
 				return err

@@ -3,7 +3,6 @@
 package v17
 
 import (
-	"math"
 	"math/cmplx"
 
 	"baudtone/dsp"
@@ -17,34 +16,14 @@ const (
 	shortCDBA   = 38
 	ones        = 48
 	syncLen     = 32
-	traceback   = 16
 )
 
-// For each combination of uncoded bits, the two base points and their
-// quarter turns give the eight subsets of the V.17 signal space.
-var bases = [4][][2]complex128{
-	{{6 - 6i, -2 + 6i}, {-2 + 2i, 6 - 2i}},
-	{{-8 + 2i, -6 - 4i}, {2i, -6 + 4i}, {-6i, 2 - 4i}, {8 + 2i, 2 + 4i}},
-	{{7 + 1i, -5 - 1i}, {3 - 3i, -1 + 3i}, {7 - 7i, -5 + 7i}, {-1 - 7i, 3 + 7i},
-		{3 + 5i, -1 - 5i}, {-1 + 1i, 3 - 1i}, {-5 + 5i, 7 - 5i}, {-5 - 3i, 7 + 3i}},
-	{{-8 - 3i, 9 + 2i}, {-8 + 1i, 9 - 2i}, {-4 - 3i, 5 + 2i}, {-4 + 1i, 5 - 2i},
-		{4 - 3i, -3 + 2i}, {4 + 1i, -3 - 2i}, {-3i, 1 + 2i}, {1i, 1 - 2i},
-		{8 - 3i, -7 + 2i}, {8 + 1i, -7 - 2i}, {-4 - 7i, 5 + 6i}, {-4 + 5i, 5 - 6i},
-		{4 - 7i, -3 + 6i}, {4 + 5i, -3 - 6i}, {-7i, 1 + 6i}, {5i, 1 - 6i}},
-}
-
-var (
-	points    [4][128]complex128
-	nextState = [8][4]int{
-		{0, 2, 3, 1}, {4, 7, 5, 6}, {1, 3, 2, 0}, {7, 4, 6, 5},
-		{2, 0, 1, 3}, {6, 5, 7, 4}, {3, 1, 0, 2}, {5, 6, 4, 7},
-	}
-	pattern [cdba + bridge]complex128
-)
+var pattern [cdba + bridge]complex128
 
 type coder struct {
-	reg               uint32
-	diff, state, bits int
+	reg     uint32
+	bits    int
+	trellis burst.Trellis
 }
 
 func (c *coder) clock(b byte, rx bool) byte {
@@ -65,9 +44,7 @@ func (c *coder) encode(get func() byte) complex128 {
 		}
 		q |= int(c.clock(b, false)) << k
 	}
-	c.diff = (c.diff + q) & 3
-	c.state = nextState[c.state][c.diff]
-	return points[c.bits-3][q<<1&0x78|c.diff<<1|c.state>>2]
+	return c.trellis.Encode(q, c.bits)
 }
 
 type training struct {
@@ -79,14 +56,6 @@ type training struct {
 var sequences [4][2]training
 
 func init() {
-	for mode, pairs := range bases {
-		for i, p := range pairs {
-			a, b := p[0], p[1]
-			for j, z := range [...]complex128{a, b, -1i * b, -1i * a, -a, -b, 1i * b, 1i * a} {
-				points[mode][8*i+j] = z
-			}
-		}
-	}
 	// Generate the common scrambled training pattern, saving the states
 	// at the two possible jumps to the final all-ones segment.
 	c := coder{reg: 0x2ecdd5}
@@ -109,7 +78,7 @@ func init() {
 			for m := range sequences {
 				t := &sequences[m][short]
 				t.length = i + 1
-				t.seed = coder{reg: c.reg, bits: m + 3, diff: 1 - short}
+				t.seed = coder{reg: c.reg, bits: m + 3, trellis: burst.Trellis{Diff: 1 - short}}
 				for j := range t.test {
 					t.test[j] = t.seed.encode(nil)
 				}
@@ -173,18 +142,14 @@ type Receiver struct {
 	gain            complex128
 	frequency, best float64
 	eq              dsp.Equalizer
-	path            [traceback + 1][8]uint16
-	metric          [8]float64
+	decoder         burst.Viterbi
 }
 
 // NewReceiver searches for the selected training pattern in a new burst.
 func NewReceiver(rate int, short bool) Receiver {
 	t := sequence(rate, short)
 	r := Receiver{training: t, code: t.seed, rx: burst.NewMatched(2400, 1800, .25), eq: dsp.NewEqualizer()}
-	for i := range r.metric {
-		r.metric[i] = math.Inf(1)
-	}
-	r.metric[t.seed.state] = 0
+	r.decoder = burst.NewViterbi(t.seed.trellis)
 	return r
 }
 
@@ -254,46 +219,9 @@ func (r *Receiver) Push(x int16, put func(byte)) {
 	r.gain *= cmplx.Rect(1+.005*real((z-target)*cmplx.Conj(target))/40, r.frequency+.08*err)
 }
 
-// The low three label bits select a trellis branch. Minimize over the
-// uncoded bits once per subset, then update the eight survivor paths.
 func (r *Receiver) decode(z complex128, n int, put func(byte)) complex128 {
-	const depth = traceback + 1
-	var dist, metric [8]float64
-	var label [8]int
-	for i := range dist {
-		dist[i], metric[i] = math.Inf(1), math.Inf(1)
-	}
-	p := points[r.code.bits-3][:2<<r.code.bits]
-	for j, v := range p {
-		if d := burst.Power(v - z); d < dist[j&7] {
-			dist[j&7], label[j&7] = d, j
-		}
-	}
-	h := &r.path[n%depth]
-	best := 0
-	for from, m := range r.metric {
-		for d, to := range nextState[from] {
-			subset := 2*d | to>>2
-			if cost := m + dist[subset]; cost < metric[to] {
-				metric[to] = cost
-				h[to] = uint16(from<<8 | label[subset])
-				if cost < metric[best] {
-					best = to
-				}
-			}
-		}
-	}
-	for i, m := range metric {
-		r.metric[i] = m - metric[best]
-	}
-	target := p[byte(h[best])]
-	if n >= traceback {
-		for j := range traceback {
-			best = int(r.path[(n-j)%depth][best] >> 8)
-		}
-		v := int(byte(r.path[(n-traceback)%depth][best])) >> 1
-		q := v&^3 | (v-r.code.diff)&3
-		r.code.diff = v & 3
+	target, q := r.decoder.Decode(z, r.code.bits, n)
+	if q >= 0 {
 		for k := range r.code.bits {
 			put(r.code.clock(byte(q>>k)&1, true))
 		}

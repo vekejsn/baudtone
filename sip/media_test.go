@@ -159,3 +159,80 @@ func TestNoVoiceFallback(t *testing.T) {
 		t.Fatalf("expected prompt SIP rejection, got %v", err)
 	}
 }
+
+func TestDisjointAudioOffer(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	caller, _ := endpointWith(t, sip.Config{Codecs: []string{"g726-40"}})
+	server, port := endpoint(t)
+	done := make(chan error, 1)
+	go func() {
+		a, err := caller.DialAudio(ctx, fmt.Sprintf("sip:test@127.0.0.1:%d", port))
+		if a != nil {
+			a.Close()
+		}
+		done <- err
+	}()
+	ring, err := server.WaitRing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ring.AudioCodec() != "" {
+		t.Fatalf("unexpected match %q", ring.AudioCodec())
+	}
+	if _, err := ring.AnswerAudio(ctx); !errors.Is(err, bt.ErrMode) {
+		t.Fatalf("expected incompatible codec, got %v", err)
+	}
+	if err := <-done; !errors.Is(err, bt.ErrMode) || ctx.Err() != nil {
+		t.Fatalf("expected prompt SIP rejection, got %v", err)
+	}
+}
+
+func TestReadPCMDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	caller, _ := endpoint(t)
+	server, port := endpoint(t)
+	type result struct {
+		audio bt.Audio
+		err   error
+	}
+	incoming := make(chan result, 1)
+	go func() {
+		a, err := server.AcceptAudio(ctx)
+		incoming <- result{a, err}
+	}()
+	tx, err := caller.DialAudio(ctx, fmt.Sprintf("sip:test@127.0.0.1:%d", port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Close()
+	rx := <-incoming
+	if rx.err != nil {
+		t.Fatal(rx.err)
+	}
+	defer rx.audio.Close()
+
+	// Leave the peer silent, then reuse the same RTP socket after timeout.
+	short, stop := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer stop()
+	read := make(chan error, 1)
+	pcm := make([]int16, 160)
+	go func() { read <- rx.audio.ReadPCM(short, pcm) }()
+	select {
+	case err := <-read:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("silent peer: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("ReadPCM ignored its deadline")
+	}
+	pcm[0] = 1000
+	if err := tx.WritePCM(ctx, pcm); err != nil {
+		t.Fatal(err)
+	}
+	clear(pcm)
+	if err := rx.audio.ReadPCM(ctx, pcm); err != nil || pcm[0] < 900 {
+		t.Fatalf("read after timeout: sample=%d, err=%v", pcm[0], err)
+	}
+}

@@ -7,6 +7,8 @@ import sys
 import weakref
 
 V21, V23, BELL103, V22, BELL212A, V22BIS = 1, 2, 3, 4, 5, 6
+V32, V32_4800 = 7, 8
+V32BIS, V32BIS_12000, V32BIS_9600, V32BIS_7200, V32BIS_4800 = 9, 10, 11, 12, 13
 ORIGINATE, ANSWER = 0, 1
 LINK_OFF, V42, V42BIS = 0, 1, 2
 _name = {"win32": "baudtone.dll", "darwin": "libbaudtone.dylib"}.get(
@@ -63,6 +65,8 @@ _bind("link_stats", [_h, c.POINTER(LinkStats)])
 _bind("next_event", [_h, c.POINTER(Event)])
 _bind("send_break", [_h, _u])
 _bind("phone_create", [c.c_char_p, c.c_uint16, c.c_char_p, c.c_char_p, _u, c.POINTER(_h)])
+_bind("phone_create_codecs", [c.c_char_p, c.c_uint16, c.c_char_p, c.c_char_p, c.c_char_p, c.POINTER(_h)])
+_bind("call_codec", [_h, _p, _i])
 _bind("fax_send", [_h, c.c_char_p, c.c_char_p, _u])
 _bind("fax_receive", [_h, c.c_char_p, _u])
 _bind("fax_send_t38", [_h, c.c_char_p, c.c_char_p, _u])
@@ -246,6 +250,12 @@ class Modem(_Line):
 
 class Call(_Line):
     """Blocking byte stream. Writes enqueue data; reads may return short."""
+    @property
+    def audio_codec(self):
+        buf = c.create_string_buffer(16)
+        _check(_lib.bt_call_codec(self._handle, buf, len(buf)))
+        return buf.value.decode("ascii")
+
     def read(self, size=8192):
         buf = c.create_string_buffer(_size(size))
         n = _check(_lib.bt_call_read(self._handle, buf, size))
@@ -270,12 +280,18 @@ class Call(_Line):
 
 
 class SIP(_Resource):
-    def __init__(self, bind_ip="127.0.0.1", port=0, username="", password="", mulaw=False):
+    def __init__(self, bind_ip="127.0.0.1", port=0, username="", password="", mulaw=False, *, codecs=None):
         if not 0 <= port <= 65535:
             raise ValueError("invalid port")
         handle = _h()
-        _check(_lib.bt_phone_create(bind_ip.encode(), port, username.encode(),
-                                     password.encode(), mulaw, c.byref(handle)))
+        args = (bind_ip.encode(), port, username.encode(), password.encode())
+        if codecs is None:
+            _check(_lib.bt_phone_create(*args, mulaw, c.byref(handle)))
+        else:
+            names = codecs if isinstance(codecs, str) else ",".join(codecs)
+            if "\0" in names:
+                raise ValueError("invalid codec list")
+            _check(_lib.bt_phone_create_codecs(*args, names.encode("ascii"), c.byref(handle)))
         super().__init__(handle)
 
     def dial(self, uri, standard=V21, timeout_ms=30000, link=LINK_OFF, **options):

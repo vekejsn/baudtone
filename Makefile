@@ -3,7 +3,7 @@ ifeq ($(shell uname -s),Darwin)
 LIB = build/libbaudtone.dylib
 endif
 
-.PHONY: all cli shared static check check-rust interop clean
+.PHONY: all cli shared static check check-rust interop interop-dmodem clean
 all: cli shared
 cli:
 	go build -o build/baudtone ./cmd/baudtone
@@ -23,7 +23,9 @@ check-rust:
 	cargo run --manifest-path bindings/rust/Cargo.toml --example loopback
 interop: shared
 	PYTHONPATH=bindings/python python3 tests/spandsp.py
-	go test -tags interop -count=1 ./v42bis ./fax
+	go test -tags interop -count=1 ./v42bis ./fax ./tests
+interop-dmodem:
+	go test -tags dmodem -count=1 -v ./tests
 
 clean:
 	$(RM) build/baudtone build/check-c build/check-cpp

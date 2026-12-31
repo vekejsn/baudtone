@@ -60,7 +60,7 @@ resumes the call and delivers buffered incoming bytes. The buffer holds
 | `--standard` | `v22` | [Data modem profile](modem.md#standards-and-channels) |
 | `--reverse` | Off | Reverse V.23 channels on both sides |
 | `--link` | `off` | `v42` or `v42bis` on compatible modems |
-| `--codec` | `pcma` | `pcma` or `pcmu` for G.711 audio |
+| `--codec` | `pcma,pcmu` | Ordered [SIP audio codecs](sip.md#codec-negotiation), e.g. `pcma,pcmu,g726-40`. A single name pins the codec. |
 | `--username` | Empty | Outbound digest user; supply `BAUDTONE_SIP_PASSWORD` in the environment |
 
 Without `--server`, dial an explicit URI: `ATDsip:1234@127.0.0.1:15080`.

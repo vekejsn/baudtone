@@ -14,13 +14,19 @@ import (
 
 func endpoint(t *testing.T) (*sip.Phone, int) {
 	t.Helper()
+	return endpointWith(t, sip.Config{})
+}
+
+func endpointWith(t *testing.T, cfg sip.Config) (*sip.Phone, int) {
+	t.Helper()
 	l, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	port := l.LocalAddr().(*net.UDPAddr).Port
 	l.Close()
-	p, err := sip.New(sip.Config{BindPort: port})
+	cfg.BindPort = port
+	p, err := sip.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,16 +37,32 @@ func endpoint(t *testing.T) (*sip.Phone, int) {
 func TestLocalCall(t *testing.T) {
 	for _, s := range []bt.Standard{bt.V21, bt.V22, bt.Bell212A, bt.V22bis} {
 		t.Run(s.String(), func(t *testing.T) {
-			localCall(t, s)
+			localCall(t, s, sip.Config{}, sip.Config{}, "PCMA")
 		})
 	}
 }
 
-func localCall(t *testing.T, s bt.Standard) {
+func TestCodecNegotiation(t *testing.T) {
+	for _, tc := range []struct {
+		caller, answer []string
+		want           string
+	}{
+		{nil, []string{"pcmu"}, "PCMU"},
+		{[]string{"pcmu", "pcma"}, nil, "PCMA"},
+		{[]string{"pcma", "g726-40"}, []string{"G726-40", "PCMA"}, "G726-40"},
+		{[]string{"g722-64"}, []string{"pcmu", "g722"}, "G722"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			localCall(t, bt.V22bis, sip.Config{Codecs: tc.caller}, sip.Config{Codecs: tc.answer}, tc.want)
+		})
+	}
+}
+
+func localCall(t *testing.T, s bt.Standard, from, to sip.Config, want string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
-	caller, _ := endpoint(t)
-	server, port := endpoint(t)
+	caller, _ := endpointWith(t, from)
+	server, port := endpointWith(t, to)
 	cfg := bt.Config{Standard: s}
 	results := make(chan error, 1)
 	go func() {
@@ -50,6 +72,10 @@ func localCall(t *testing.T, s bt.Standard) {
 			return
 		}
 		defer c.Close()
+		if c.AudioCodec() != want {
+			results <- fmt.Errorf("answerer codec %s, want %s", c.AudioCodec(), want)
+			return
+		}
 		if s == bt.V22bis {
 			key, err := c.ReadDTMF(ctx)
 			if err != nil || key != '#' {
@@ -73,6 +99,9 @@ func localCall(t *testing.T, s bt.Standard) {
 		t.Fatal(err)
 	}
 	defer c.Close()
+	if c.AudioCodec() != want {
+		t.Fatalf("caller codec %s, want %s", c.AudioCodec(), want)
+	}
 	c.SetDeadline(time.Now().Add(4 * time.Second))
 	if s == bt.V22bis {
 		if err := c.SendDTMF(ctx, "#"); err != nil {

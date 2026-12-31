@@ -10,6 +10,7 @@ import (
 	"math/bits"
 	"math/rand"
 	"os"
+	"strings"
 	"time"
 
 	bt "baudtone"
@@ -17,7 +18,8 @@ import (
 	"baudtone/wav"
 )
 
-var standards = []bt.Standard{bt.V21, bt.V23, bt.Bell103, bt.V22, bt.Bell212A, bt.V22bis}
+var recordingStandards = []bt.Standard{bt.V21, bt.V23, bt.Bell103, bt.V22, bt.Bell212A, bt.V22bis}
+var standards = append(recordingStandards, bt.V32, bt.V32At4800, bt.V32bis, bt.V32bisAt12000, bt.V32bisAt9600, bt.V32bisAt7200, bt.V32bisAt4800)
 
 func parseStandard(name string) bt.Standard {
 	for _, s := range standards {
@@ -29,7 +31,11 @@ func parseStandard(name string) bt.Standard {
 }
 
 func standardFlag(fs *flag.FlagSet, defaultStandard bt.Standard) *string {
-	return fs.String("standard", defaultStandard.String(), "v21, v23, bell103, v22, bell212a, v22bis")
+	names := make([]string, len(standards))
+	for i, s := range standards {
+		names[i] = s.String()
+	}
+	return fs.String("standard", defaultStandard.String(), strings.Join(names, ", "))
 }
 
 func linkFlag(fs *flag.FlagSet, cfg *bt.Config) {
@@ -79,7 +85,13 @@ func run(args []string) error {
 			if s == bt.V22bis {
 				modulation = "16-QAM"
 			}
-			fmt.Printf("%-8s %-6s originate %4d bps  answer %4d bps\n", s, modulation, tx.BitRate, rx.BitRate)
+			if tx.Baud == 2400 {
+				modulation = "4-QAM"
+				if tx.BitRate > 4800 {
+					modulation = fmt.Sprintf("%d-TCM", 1<<(tx.BitRate/tx.Baud+1))
+				}
+			}
+			fmt.Printf("%-12s %-7s originate %5d bps  answer %5d bps\n", s, modulation, tx.BitRate, rx.BitRate)
 		}
 		return nil
 	}
@@ -99,8 +111,10 @@ func run(args []string) error {
 	fs.Float64Var(&imp.ClockDriftPPM, "drift", 0, "clock drift in ppm")
 	fs.Float64Var(&imp.FrequencyShift, "shift", 0, "frequency shift in Hz")
 	fs.DurationVar(&imp.Delay, "delay", 0, "line delay")
+	fs.DurationVar(&imp.EchoDelay, "echo-delay", 0, "local echo delay")
+	fs.Float64Var(&imp.EchoGain, "echo", 0, "local echo amplitude relative to transmitted signal")
 	fs.Int64Var(&imp.Seed, "seed", 1, "random seed")
-	codec := fs.String("codec", "linear", "linear, pcma, pcmu")
+	codec := fs.String("codec", "linear", "linear, pcma, pcmu, g726-16/24/32/40 or g722-48/56/64 (kbit/s)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -139,7 +153,7 @@ func run(args []string) error {
 		if fs.NArg() != 1 {
 			return usage
 		}
-		for _, s := range standards {
+		for _, s := range recordingStandards {
 			for _, r := range []bt.Role{bt.Originate, bt.Answer} {
 				stats, err := decode(bt.Config{Standard: s, Role: r}, fs.Arg(0), io.Discard)
 				if err != nil && !errors.Is(err, bt.ErrDisconnected) {
@@ -150,14 +164,10 @@ func run(args []string) error {
 		}
 		return nil
 	case "loopback", "benchmark":
-		switch *codec {
-		case "linear":
-		case "pcma":
-			imp.Codec = simulation.PCMA
-		case "pcmu":
-			imp.Codec = simulation.PCMU
-		default:
-			return bt.ErrConfig
+		var err error
+		imp.Codec, err = simulation.ParseCodec(*codec)
+		if err != nil {
+			return err
 		}
 		imp.SampleRate = cfg.SampleRate
 		answer := cfg.Standard
@@ -300,7 +310,14 @@ func loop(cfg bt.Config, peer bt.Standard, imp simulation.Config, n int) error {
 	src.Read(right)
 	tx, _, _ := a.Config().Channels()
 	rx, _, _ := b.Config().Channels()
-	timeout := time.Duration(n*10/min(tx.BitRate, rx.BitRate)+7)*time.Second + 6*imp.Delay
+	rate := min(tx.BitRate, rx.BitRate)
+	setup := 7*time.Second + 6*imp.Delay
+	if tx.Baud == 2400 || rx.Baud == 2400 {
+		// V.32bis can negotiate down to 4800 on a noisy line.
+		rate = min(rate, 4800)
+		setup += 5*time.Second + 6*imp.Delay
+	}
+	timeout := time.Duration(n*10/rate)*time.Second + setup
 	if cfg.Link != bt.NoLink {
 		timeout = 2*timeout + 15*time.Second
 	}

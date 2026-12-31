@@ -20,13 +20,16 @@ func (a addr) Network() string { return "baudtone" }
 func (a addr) String() string  { return string(a) }
 
 type direction struct {
-	busy     chan struct{} // serialize operations, including cancellable Drain
-	wake     chan struct{}
-	deadline time.Time // protected by Conn.mu
+	busy chan struct{} // serialize operations, including cancellable Drain
+	wake chan struct{} // progress for the current operation only
+	// Protected by Conn.mu. Closing expired wakes every queued transfer.
+	deadline time.Time
+	expired  chan struct{}
+	timer    *time.Timer
 }
 
 func newDirection() direction {
-	return direction{busy: make(chan struct{}, 1), wake: make(chan struct{}, 1)}
+	return direction{busy: make(chan struct{}, 1), wake: make(chan struct{}, 1), expired: make(chan struct{})}
 }
 
 func (d *direction) notify() {
@@ -77,6 +80,15 @@ func (c *Conn) State() bt.State                 { return c.m.State() }
 func (c *Conn) SendBreak(d time.Duration) error { return c.m.SendBreak(d) }
 func (c *Conn) Done() <-chan struct{}           { return c.done }
 
+// AudioCodec returns the negotiated RTP encoding name, or an empty string
+// if the audio provider doesn't report a codec.
+func (c *Conn) AudioCodec() string {
+	if a, ok := c.audio.(interface{ AudioCodec() string }); ok {
+		return a.AudioCodec()
+	}
+	return ""
+}
+
 // SendDTMF sends telephone events via a supporting audio transport. It
 // never mixes tones into the modem signal. ErrMode means unavailable.
 func (c *Conn) SendDTMF(ctx context.Context, keys string) error {
@@ -120,6 +132,12 @@ func (c *Conn) stop(err error) {
 		}
 		c.err = err
 		close(c.done)
+		for _, d := range []*direction{&c.r, &c.w} {
+			if d.timer != nil {
+				d.timer.Stop()
+			}
+			d.expired = nil // subsequent reads must see buffered data or the terminal error
+		}
 		c.mu.Unlock()
 
 		c.closeErr = c.audio.Close()
@@ -301,8 +319,27 @@ func (c *Conn) set(d *direction, t time.Time) error {
 		return net.ErrClosed
 	default:
 	}
+	if d.timer != nil {
+		if !d.timer.Stop() {
+			<-d.expired // wait for the previous callback to finish
+		}
+		d.timer = nil
+	}
+	// Keep the channel that pending transfers are already waiting on.
+	select {
+	case <-d.expired:
+		d.expired = make(chan struct{})
+	default:
+	}
 	d.deadline = t
-	d.notify()
+	if !t.IsZero() {
+		expired := d.expired
+		if delay := time.Until(t); delay > 0 {
+			d.timer = time.AfterFunc(delay, func() { close(expired) })
+		} else {
+			close(expired)
+		}
+	}
 	return nil
 }
 
@@ -311,11 +348,11 @@ func (c *Conn) Read(p []byte) (int, error)  { return c.transfer(&c.r, p) }
 func (c *Conn) Write(p []byte) (int, error) { return c.transfer(&c.w, p) }
 
 // tryTransfer makes one nonblocking attempt, atomic with respect to stop.
-func (c *Conn) tryTransfer(d *direction, p []byte) (int, error, time.Time) {
+func (c *Conn) tryTransfer(d *direction, p []byte) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
-		return 0, net.ErrClosed, time.Time{}
+		return 0, net.ErrClosed
 	}
 	if c.err != nil {
 		if d == &c.r && len(c.unread) != 0 {
@@ -324,48 +361,48 @@ func (c *Conn) tryTransfer(d *direction, p []byte) (int, error, time.Time) {
 			if len(c.unread) == 0 {
 				c.unread = nil
 			}
-			return n, nil, time.Time{}
+			return n, nil
 		}
-		return 0, c.err, time.Time{}
+		return 0, c.err
 	}
+	// The deadline can pass before the timer callback gets scheduled.
 	if !d.deadline.IsZero() && !time.Now().Before(d.deadline) {
-		return 0, os.ErrDeadlineExceeded, d.deadline
+		return 0, os.ErrDeadlineExceeded
 	}
 	if d == &c.r {
-		n, err := c.m.ReadAvailable(p)
-		return n, err, d.deadline
+		return c.m.ReadAvailable(p)
 	}
-	n, err := c.m.Write(p)
-	return n, err, d.deadline
+	return c.m.Write(p)
 }
 
 func (c *Conn) transfer(d *direction, p []byte) (int, error) {
-	d.busy <- struct{}{}
+	c.mu.Lock()
+	expired := d.expired
+	c.mu.Unlock()
+	select {
+	case d.busy <- struct{}{}:
+	case <-c.done:
+		return c.tryTransfer(d, p) // may have buffered input after hangup
+	case <-expired:
+		return 0, os.ErrDeadlineExceeded
+	}
 	defer func() { <-d.busy }()
 	n := 0
 	for n < len(p) {
-		size, err, deadline := c.tryTransfer(d, p[n:])
+		size, err := c.tryTransfer(d, p[n:])
 		n += size
 		if d == &c.r {
 			if size > 0 || err != nil {
 				return n, err
 			}
-		} else if err != bt.ErrFull {
+		} else if !errors.Is(err, bt.ErrFull) {
 			return n, err
-		}
-		var timer *time.Timer
-		var timeout <-chan time.Time
-		if !deadline.IsZero() {
-			timer = time.NewTimer(time.Until(deadline))
-			timeout = timer.C
 		}
 		select {
 		case <-c.done:
 		case <-d.wake:
-		case <-timeout:
-		}
-		if timer != nil {
-			timer.Stop()
+		case <-expired:
+			return n, os.ErrDeadlineExceeded
 		}
 	}
 	return n, nil

@@ -15,6 +15,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 	"sync"
 	"time"
 	"unsafe"
@@ -50,25 +51,23 @@ func get[T any](h C.bt_handle_t) T {
 }
 func lookup(h C.bt_handle_t) bt.Modem { return get[bt.Modem](h) }
 func status(err error) C.int32_t {
-	switch err {
-	case nil:
+	switch {
+	case err == nil:
 		return C.BT_OK
-	case bt.ErrClosed:
+	case errors.Is(err, bt.ErrClosed):
 		return C.BT_BAD_HANDLE
-	case bt.ErrDisconnected:
+	case errors.Is(err, bt.ErrDisconnected):
 		return C.BT_NO_CARRIER
-	case bt.ErrTimeout, fax.ErrTimeout:
+	case errors.Is(err, bt.ErrTimeout), errors.Is(err, fax.ErrTimeout),
+		errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded):
 		return C.BT_TIMEOUT
-	case bt.ErrFull:
+	case errors.Is(err, bt.ErrFull):
 		return C.BT_FULL
-	case bt.ErrMode:
+	case errors.Is(err, bt.ErrMode):
 		return C.BT_WRONG_MODE
-	case bt.ErrConfig, fax.ErrDocument:
+	case errors.Is(err, bt.ErrConfig), errors.Is(err, fax.ErrDocument):
 		return C.BT_INVALID
 	default:
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
-			return C.BT_TIMEOUT
-		}
 		return C.BT_IO
 	}
 }
@@ -133,12 +132,42 @@ func bt_phone_create(ip *C.char, port C.uint16_t, user, password *C.char, mulaw 
 	if out == nil || mulaw > 1 {
 		return C.BT_INVALID
 	}
-	p, err := sip.New(sip.Config{BindHost: C.GoString(ip), BindPort: int(port), Username: C.GoString(user), Password: C.GoString(password), MuLaw: mulaw == 1})
+	return createPhone(ip, port, user, password, sip.Config{MuLaw: mulaw == 1}, out)
+}
+
+//export bt_phone_create_codecs
+func bt_phone_create_codecs(ip *C.char, port C.uint16_t, user, password, codecs *C.char, out *C.bt_handle_t) C.int32_t {
+	if out == nil || codecs == nil {
+		return C.BT_INVALID
+	}
+	return createPhone(ip, port, user, password, sip.Config{Codecs: strings.Split(C.GoString(codecs), ",")}, out)
+}
+
+func createPhone(ip *C.char, port C.uint16_t, user, password *C.char, cfg sip.Config, out *C.bt_handle_t) C.int32_t {
+	cfg.BindHost, cfg.BindPort = C.GoString(ip), int(port)
+	cfg.Username, cfg.Password = C.GoString(user), C.GoString(password)
+	p, err := sip.New(cfg)
 	if err != nil {
 		return status(err)
 	}
 	*out = store(p)
 	return 0
+}
+
+//export bt_call_codec
+func bt_call_codec(h C.bt_handle_t, dst *C.char, capacity C.int32_t) C.int32_t {
+	c := get[*stream.Conn](h)
+	if c == nil {
+		return C.BT_BAD_HANDLE
+	}
+	name := c.AudioCodec()
+	if dst == nil || int(capacity) <= len(name) {
+		return C.BT_INVALID
+	}
+	buf := unsafe.Slice((*byte)(unsafe.Pointer(dst)), len(name)+1)
+	copy(buf, name)
+	buf[len(name)] = 0
+	return C.BT_OK
 }
 
 func call(h C.bt_handle_t, uri *C.char, c *C.bt_config_t, link, timeout C.uint32_t, out *C.bt_handle_t) C.int32_t {

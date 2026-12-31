@@ -23,6 +23,9 @@ mark/space (binary 1/0); a single value denotes a carrier.
 | `v22` | DPSK | 1200 | 1200 | 1200 | 2400 |
 | `bell212a` | DPSK | 1200 | 1200 | 1200 | 2400 |
 | `v22bis` | 16-QAM or DPSK | 2400 or 1200 | 1200 | 2400 or 1200 | 2400 |
+| `v32` | Trellis-coded 32-QAM or 4-QAM | 9600 or 4800 | 1800 | 9600 or 4800 | 1800 |
+| `v32-4800` | 4-QAM | 4800 | 1800 | 4800 | 1800 |
+| `v32bis` | Trellis-coded QAM or 4-QAM | 4800–14400 | 1800 | 4800–14400 | 1800 |
 
 For V.23 with a fast caller, set `ReverseChannels` at **both** ends.
 Other standards reject this setting. V.22 and Bell 212A implement their
@@ -44,6 +47,10 @@ The Go and Python examples import `baudtone` as `bt`. For Rust, see
 |---|---|---|---|
 | Start with defaults | `bt.Config{Standard: bt.V21}` | `bt_default_config()` | `bt.Modem()` |
 | Select V.22bis | `Standard: bt.V22bis` | `cfg.standard = BT_V22BIS` | `standard=bt.V22BIS` |
+| Select V.32 | `Standard: bt.V32` | `cfg.standard = BT_V32` | `standard=bt.V32` |
+| Limit V.32 to 4800 bit/s | `Standard: bt.V32At4800` | `cfg.standard = BT_V32_4800` | `standard=bt.V32_4800` |
+| Select V.32bis | `Standard: bt.V32bis` | `cfg.standard = BT_V32BIS` | `standard=bt.V32BIS` |
+| Limit V.32bis to 12000 bit/s | `Standard: bt.V32bisAt12000` | `cfg.standard = BT_V32BIS_12000` | `standard=bt.V32BIS_12000` |
 | Answer role | `Role: bt.Answer` | `cfg.role = BT_ANSWER` | `role=bt.ANSWER` |
 | Sample rate | `SampleRate` | `sample_rate` | `sample_rate` |
 | Reverse V.23 | `ReverseChannels` | `reverse_channels` | `reverse_channels=True` |
@@ -66,7 +73,7 @@ the role, sets `WaitCarrier` and requires 8 kHz byte mode.
 
 | Parameter | Default | Range or interpretation |
 |---|---|---|
-| PCM | 8000 Hz | 8000–192000 Hz, signed 16-bit mono |
+| PCM | 8000 Hz | 8000–192000 Hz, signed 16-bit mono; V.32 and V.32bis require 8000 Hz |
 | Serial | 8N1 | 5–8 data bits, none/even/odd parity, 1 or 2 stop bits |
 | `BufferSize` | 8192 per direction | 1–16,777,216 bytes, or bits in raw mode |
 | `TxLevelDBm0` | −14 dBm0 | −90 to +3; zero selects the default |
@@ -142,10 +149,37 @@ For one-way DPSK recordings, bypass the handshake and leave `WaitCarrier`
 off. Keep the scrambled mark lead for timing and descrambler synchronization.
 The [WAV commands](cli.md#wav-files) apply these settings automatically.
 
+**V.32 and V.32bis.** Both ends use 2400 baud on the same 1800 Hz carrier. Supply
+8 kHz PCM in both directions. For echo cancellation, call `Transmit`
+before `Receive` with matching blocks of up to 160 samples. The answerer
+defaults to a 3.3 s answer tone with phase reversals. The modems exchange
+timing signals and take turns training. The adaptive filter learns up to
+32 ms of local echo during single talk and holds its coefficients during
+full-duplex data. Allow at least 10 seconds for setup on a local line.
+
+With a V.32 peer, the modems select trellis-coded 9600 bit/s if
+both offer it, otherwise 4800 bit/s when available. Choose `v32-4800`
+on either end to force the lower rate. Rust uses `Standard::V32` and
+`Standard::V32At4800`.
+
+Two V.32bis peers select the fastest common rate that their receivers
+offer after measuring the error on known training symbols. At 7200,
+9600, 12000 and 14400 bit/s, trellis coding uses 16, 32, 64 and 128
+points respectively. At 4800 bit/s, both standards use four points
+without trellis coding. To cap the offer, use `v32bis-12000`,
+`v32bis-9600`, `v32bis-7200` or `v32bis-4800`. The same suffixes apply
+to the binding names in the table above, e.g. `bt.V32bisAt7200` in Go
+or `Standard::V32bisAt7200` in Rust. `v32bis-9600` offers 7200 as a
+fallback, whereas `v32` only offers 9600 and 4800.
+
+Both standards require the live handshake and reject `Immediate` and
+`BypassHandshake`. Rates are fixed once connected. Mid-call rate
+renegotiation, retraining and uncoded V.32 at 9600 bit/s are unsupported.
+
 ## V.42 and V.42bis
 
 Use the same link setting on both peers to request error correction.
-Choose full-duplex V.22, V.22bis or Bell 212A with 8N1 byte mode.
+Choose full-duplex V.22, V.22bis, V.32, V.32bis or Bell 212A with 8N1 byte mode.
 `Immediate`, simplex operation and raw bits are incompatible with LAPM
 (Link Access Procedure for Modems).
 
@@ -196,5 +230,5 @@ compare them with application byte counts to measure compression. The
 
 `SignalLevelDBm0` estimates input power. `CarrierFrequency` reports nominal
 frequency (mark for FSK); `TimingError` uses fractions of a symbol. For
-V.22bis QAM, Go also reports `Constellation`, nine half-symbol-spaced
+V.22bis QAM, V.32 and V.32bis, Go also reports `Constellation`, nine half-symbol-spaced
 `Equalizer` taps, `FrequencyOffset` in Hz and decision-error `SNR` in dB.

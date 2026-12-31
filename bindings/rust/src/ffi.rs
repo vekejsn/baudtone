@@ -109,6 +109,15 @@ extern "C" {
         mulaw: u32,
         out: *mut u64,
     ) -> i32;
+    pub fn bt_phone_create_codecs(
+        ip: *const c_char,
+        port: u16,
+        user: *const c_char,
+        password: *const c_char,
+        codecs: *const c_char,
+        out: *mut u64,
+    ) -> i32;
+    pub fn bt_call_codec(h: u64, dst: *mut c_char, capacity: i32) -> i32;
     pub fn bt_dial_link(
         h: u64,
         uri: *const c_char,

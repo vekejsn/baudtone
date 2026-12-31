@@ -112,10 +112,42 @@ jobs:
         env:
           LD_LIBRARY_PATH: ${{ github.workspace }}/.spandsp/src/.libs
 
+  dmodem:
+    name: D-Modem interoperability
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: D-Modem/D-Modem
+          ref: 6d465210f18709caad45d9f8804e2a616ff9efea
+          path: .dmodem
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: D-Modem/dmodem-go
+          ref: f724a1326307c4753232ed7de84dd5c61a100f5a
+          path: .peer-tools
+          persist-credentials: false
+      - name: Build the standalone C++ PCM peer
+        run: |
+          cmake -S .peer-tools/tools -B "$RUNNER_TEMP/peer" -DCMAKE_BUILD_TYPE=Release \
+            -DDMODEM_SOURCE="$PWD/.dmodem"
+          cmake --build "$RUNNER_TEMP/peer" -j4 --target dmodem-cpppeer
+      - run: make interop-dmodem
+        env:
+          DMODEM_CPPPEER: ${{ runner.temp }}/peer/dmodem-cpppeer
+
   release:
     name: Publish GitHub release
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [go, native, interop]
+    needs: [go, native, interop, dmodem]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

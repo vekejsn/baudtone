@@ -7,7 +7,9 @@ extern "C" {
 
 #define BT_ABI_VERSION 1
 typedef uint64_t bt_handle_t;
-enum { BT_V21=1, BT_V23=2, BT_BELL103=3, BT_V22=4, BT_BELL212A=5, BT_V22BIS=6 };
+enum { BT_V21=1, BT_V23=2, BT_BELL103=3, BT_V22=4, BT_BELL212A=5, BT_V22BIS=6,
+       BT_V32=7, BT_V32_4800=8, BT_V32BIS=9, BT_V32BIS_12000=10,
+       BT_V32BIS_9600=11, BT_V32BIS_7200=12, BT_V32BIS_4800=13 };
 enum { BT_ORIGINATE=0, BT_ANSWER=1 };
 enum { BT_NONE=0, BT_EVEN=1, BT_ODD=2 };
 enum { BT_LINK_OFF=0, BT_V42=1, BT_V42BIS=2 };
@@ -83,11 +85,16 @@ int32_t bt_dtmf_generate(bt_handle_t dtmf, int16_t *pcm, int32_t count);
 int32_t bt_dtmf_detect(bt_handle_t dtmf, const int16_t *pcm, int32_t count,
                        char *digits, int32_t capacity);
 
-/* UDP SIP endpoint. Strings are NUL-terminated. Set mulaw=0 for PCMA.
+/* UDP SIP endpoint. Strings are NUL-terminated. Prefer PCMA (0) or PCMU (1).
    Dial/accept return connected call handles. Use bt_destroy for all handles.
    Timeout 0 waits indefinitely. Deadlines apply to subsequent reads/writes. */
 int32_t bt_phone_create(const char *bind_ip, uint16_t port, const char *username,
                         const char *password, uint32_t mulaw, bt_handle_t *out);
+/* Ordered comma-separated allowlist, e.g. "PCMA,PCMU,G726-40,G722". */
+int32_t bt_phone_create_codecs(const char *bind_ip, uint16_t port, const char *username,
+                               const char *password, const char *codecs, bt_handle_t *out);
+/* Negotiated RTP encoding name, including a terminating NUL. Allow 16 bytes. */
+int32_t bt_call_codec(bt_handle_t call, char *dst, int32_t capacity);
 /* Blocking Group 3 fax over G.711. Timeout covers the entire call.
    The receiver answers once and creates a new, non-overwriting TIFF. */
 int32_t bt_fax_send(bt_handle_t phone, const char *uri, const char *path, uint32_t timeout_ms);
