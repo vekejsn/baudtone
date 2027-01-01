@@ -75,7 +75,7 @@ the role, sets `WaitCarrier` and requires 8 kHz byte mode.
 
 | Parameter | Default | Range or interpretation |
 |---|---|---|
-| PCM | 8000 Hz | 8000–192000 Hz, signed 16-bit mono; V.32 and V.32bis require 8000 Hz |
+| PCM | 8000 Hz | 8000–192000 Hz, signed 16-bit mono; `Auto`, V.32 and V.32bis require 8000 Hz |
 | Serial | 8N1 | 5–8 data bits, none/even/odd parity, 1 or 2 stop bits |
 | `BufferSize` | 8192 per direction | 1–16,777,216 bytes, or bits in raw mode |
 | `TxLevelDBm0` | −14 dBm0 | −90 to +3; zero selects the default |
@@ -237,10 +237,11 @@ Both standards require the live handshake and reject `Immediate` and
 
 ### V.32bis retraining
 
-Set `cfg.Training.AutoRetrain = true` in Go or use
-`--standard v32bis --retrain --link v42bis` in Hayes mode on both ends. By default the rate
-stays fixed after setup. Only V.32bis profiles accept `AutoRetrain`, and
-it stays inactive if the peer negotiates plain V.32.
+By default the rate stays fixed after setup. To enable recovery, set
+`cfg.Training.AutoRetrain = true` in Go or use `--retrain` in Hayes mode
+on both ends. Choose a fixed V.32bis profile or `Auto` with at least one
+V.32bis profile in the offer. The default `Auto` offer qualifies.
+Retraining stays inactive if the peers settle on another standard.
 
 In Rust use `Config { auto_retrain: true, ..cfg }`. For PCM modems and
 SIP calls, read `retrains()` in Rust or C++, `.retrains` in Python or
@@ -259,8 +260,10 @@ and interrupted frames can corrupt or lose data, even if carrier returns.
 
 ## V.42 and V.42bis
 
-Use the same link setting on both peers to request error correction.
-Choose full-duplex V.22, V.22bis, V.32, V.32bis or Bell 212A with 8N1 byte mode.
+Enable LAPM on both peers to request error correction. One end can offer
+V.42bis while the other requires only V.42. Use 8N1 byte mode with
+full-duplex V.22, V.22bis, V.32, V.32bis or Bell 212A. With `Auto`, the
+offer is limited to the V.22 and V.32 families.
 `Immediate`, simplex operation and raw bits are incompatible with LAPM
 (Link Access Procedure for Modems).
 
@@ -288,6 +291,25 @@ bytes. Each direction can switch between compressed and transparent
 encoding. Each enabled direction allocates its dictionary at link
 establishment, using 4 KiB for 512 codes or 16 KiB for 2048 codes.
 Negotiated compression doesn't guarantee smaller payloads.
+
+### Using LAPM with a custom data pump
+
+If you already use `bt.Modem` or `stream.Conn`, set `Config.Link` and let
+the modem drive LAPM. Use [`v42.Link`](https://vekejsn.github.io/baudtone/go/baudtone-v42.html#Link)
+directly only when your application supplies the physical bit stream.
+
+1. Create one link per endpoint with `v42.New(caller, compression)`.
+   After training, call `Start(rate)` with the negotiated **bit/s**, not
+   the PCM sample rate or symbol rate.
+2. Serialize access to each link. For every transmit bit, call `NextBit`
+   even when your source has no bytes. It advances the timers and sends
+   acknowledgments. Feed each incoming descrambled bit to `ReceiveBit`.
+3. When `ReceiveBit` returns true, call `Read` until it returns zero.
+   Leaving data unread can pause the peer. Check `Err()` for a terminal
+   failure, including when `Connected()` is still false during setup.
+4. After a physical retrain, call `Resume(newRate)` on the same link.
+   To finish sending, wait until your source is empty **and** `Idle()`
+   is true. Keep both bit clocks running until then.
 
 ## Diagnostics
 

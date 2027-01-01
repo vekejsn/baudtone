@@ -1,6 +1,6 @@
 # BaudTone documentation
 
-[Project overview](../README.md) / Documentation
+[Project overview](../README.md) / [Manual and API reference](https://vekejsn.github.io/baudtone/index.html)
 
 BaudTone converts bytes to telephone audio and decodes the return signal.
 [Make your first call](getting-started.md) to try a simulated line and
@@ -23,11 +23,11 @@ results across bindings.
 
 | Language | Setup and first program | API reference |
 |---|---|---|
-| [Go](go.md) | [Import the module](go.md#import-a-local-checkout) · [Drive a PCM loop](go.md#exchange-bytes-over-pcm) · [Adapt a device](go.md#use-a-blocking-stream) | [`Modem`](../modem.go) · [`Config`](../config.go) · [`Stats`](../events.go) |
-| [C](c.md) | [Link a shared library or archive](c.md#build-and-link) · [Manage handles](c.md#handles-and-return-values) · [Make a call](c.md#use-a-sip-byte-stream) | [ABI v1 header](../include/baudtone.h) |
-| [C++14](cpp.md) | [Build a local call](cpp.md#build-a-local-call) · [Manage lifetimes](cpp.md#ownership-and-errors) · [Use the C API](cpp.md#call-a-c-function-through-the-wrapper) | [C++ wrapper](../include/baudtone.hpp) |
-| [Python](python.md) | [Load the binding](python.md#load-the-binding) · [Exchange bytes](python.md#transfer-binary-data-in-memory) · [Call Go](python.md#make-a-sip-call-to-go) | [`ctypes` module](../bindings/python/baudtone.py) |
-| [Rust](rust.md) | [Cargo setup](rust.md#build-and-link) · [PCM loopback](../bindings/rust/examples/loopback.rs) · [Call Go](rust.md#make-a-sip-call-to-go) | [Rust crate](../bindings/rust/src/lib.rs) |
+| [Go](go.md) | [Import the module](go.md#import-a-local-checkout) · [Drive a PCM loop](go.md#exchange-bytes-over-pcm) · [Adapt a device](go.md#use-a-blocking-stream) | [All packages](https://vekejsn.github.io/baudtone/go/index.html) · [`Modem`](https://vekejsn.github.io/baudtone/go/baudtone.html#Modem) · [`Config`](https://vekejsn.github.io/baudtone/go/baudtone.html#Config) · [`Stats`](https://vekejsn.github.io/baudtone/go/baudtone.html#Stats) |
+| [C](c.md) | [Link a shared library or archive](c.md#build-and-link) · [Manage handles](c.md#handles-and-return-values) · [Make a call](c.md#use-a-sip-byte-stream) | [ABI v1 functions and types](https://vekejsn.github.io/baudtone/c/baudtone_8h.html) |
+| [C++14](cpp.md) | [Build a local call](cpp.md#build-a-local-call) · [Manage lifetimes](cpp.md#ownership-and-errors) · [Use the C API](cpp.md#call-a-c-function-through-the-wrapper) | [C++ classes](https://vekejsn.github.io/baudtone/cpp/namespacebaudtone.html) |
+| [Python](python.md) | [Load the binding](python.md#load-the-binding) · [Exchange bytes](python.md#transfer-binary-data-in-memory) · [Call Go](python.md#make-a-sip-call-to-go) | [`baudtone` module](https://vekejsn.github.io/baudtone/python/baudtone.html) |
+| [Rust](rust.md) | [Cargo setup](rust.md#build-and-link) · [PCM loopback](../bindings/rust/examples/loopback.rs) · [Call Go](rust.md#make-a-sip-call-to-go) | [`baudtone` crate](https://vekejsn.github.io/baudtone/rust/baudtone/index.html) |
 
 ### API coverage
 
@@ -84,7 +84,7 @@ For WAV files, serial clients and simulated lines, you can also run the
 - [Channel assignments](modem.md#standards-and-channels) · [Training and fallback](modem.md#training-and-fallback) · [V.42 and V.42bis](modem.md#v42-and-v42bis)
 - [Modem diagnostics](modem.md#diagnostics) · [Go errors](go.md#handle-modem-errors) · [ABI status codes](c.md#handles-and-return-values)
 - [SIP troubleshooting](sip.md#troubleshooting) · [Fax troubleshooting](fax.md#troubleshooting) · [Binding load failures](python.md#inspect-a-failed-transfer)
-- [Test suites and interoperability coverage](verification.md)
+- [Interoperability coverage](verification.md#interoperability-coverage) · [Run the test suites](verification.md)
 
 ## Generate the API reference
 

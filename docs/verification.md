@@ -65,6 +65,20 @@ headers, and Python and Rust bindings. Set `PYTHONPATH="$PWD/bindings/python"`
 for Python. For Rust, point your path dependency at `bindings/rust` and
 set `BAUDTONE_LIB_DIR="$PWD/build"` to use the included archive.
 
+## Interoperability coverage
+
+Use this table to distinguish a complete data call from a check of one
+protocol stage. The tests use software peers and simulated lines. They
+don't certify ITU conformance or compatibility with a physical modem.
+
+| Feature | Independent check | What the check establishes |
+|---|---|---|
+| V.8 | [SpanDSP](#spandsp) | Menu exchange in both roles for the V.22 family. The [BaudTone pair tests](../v8_test.go) cover the other families and legacy detection. |
+| V.22bis, V.32 and V.32bis | [D-Modem](#d-modem) | Bidirectional bytes, negotiated rates and fallback with error correction off. |
+| V.42 and V.42bis | [SpanDSP](#spandsp) | LAPM over V.22bis and separate compression codec tests. The peer does not negotiate compression in these calls. |
+| SIP modem calls | [Asterisk and FreeSWITCH](#pbx-calls) | Two BaudTone endpoints through a PCMA bridge, including V.32bis with V.42bis. |
+| Group 3 fax | [SpanDSP](#spandsp) | G.711 page comparisons and direct T.38 IFP exchange. [Local SIP tests](#local-integration-checks) exercise the call transports. |
+
 ## Independent checks
 
 Neither peer is required by the Go library or CLI.

@@ -22,7 +22,11 @@ docs-api docs-all: shared
 	$(RM) -r build/docs
 	mkdir -p build/docs/go
 	cp docs/baudtone.svg docs/api/style.css build/docs/
-	if [ "$@" = docs-all ]; then mkdir -p build/docs/manual && cp build/baudtone.html build/docs/manual/index.html; fi
+	# In the combined site, use the matching local API pages even when offline.
+	if [ "$@" = docs-all ]; then \
+		mkdir -p build/docs/manual && \
+		sed 's|href="https://vekejsn\.github\.io/baudtone/|href="../|g' build/baudtone.html > build/docs/manual/index.html; \
+	fi
 	go run ./docs/api
 	API=c HEADER=include/baudtone.h doxygen docs/api/Doxyfile
 	API=cpp HEADER=include/baudtone.hpp doxygen docs/api/Doxyfile

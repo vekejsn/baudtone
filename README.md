@@ -7,7 +7,7 @@ decodes the return signal. Use it with your own PCM buffers, a simulated
 telephone line or a SIP endpoint. It also sends and receives multipage
 Group 3 fax documents over G.711 and direct T.38.
 
-[Documentation](docs/README.md) · [First call](docs/getting-started.md) · [CLI reference](docs/cli.md) · [Raspberry Pi](docs/raspberry-pi.md) · [CPU and memory](docs/performance.md)
+[Manual and API reference](https://vekejsn.github.io/baudtone/) · [First call](docs/getting-started.md) · [CLI reference](docs/cli.md) · [Raspberry Pi](docs/raspberry-pi.md) · [CPU and memory](docs/performance.md)
 
 ## Quick start
 
@@ -60,8 +60,8 @@ build/baudtone loopback --standard v32bis --echo 0.35 --echo-delay 20ms
 | Keypad digits | [PCM tones](docs/cli.md#keypad-audio) · [RTP events](docs/sip.md#keypad-signaling) | In-band audio or RFC 4733 signaling |
 | A line quality problem | [Reproduce impairments](docs/cli.md#reproduce-a-noisy-line) · [Diagnostics](docs/modem.md#diagnostics) | Bit errors, framing errors and retransmission counters |
 
-See [API coverage by language](docs/README.md#api-coverage) for the differences
-between Go and the native bindings.
+Compare [API coverage by language](docs/README.md#api-coverage) or check
+[which features have been tested against other implementations](docs/verification.md#interoperability-coverage).
 
 ## Build
 

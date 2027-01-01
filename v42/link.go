@@ -44,6 +44,9 @@ var (
 	ErrProtocol = errors.New("v42: link protocol error")
 )
 
+// Stats reports information frames and negotiated compression per direction.
+// TxFrames includes retries. Octet counts measure LAPM payloads on the wire,
+// after any compression and before decompression, excluding duplicate data.
 type Stats struct {
 	TxFrames, RxFrames, BadFrames, Retransmissions uint64
 	TxOctets, RxOctets                             uint64 // information bytes, excluding retransmissions
@@ -64,6 +67,8 @@ func (t *transmitter) frame(p []byte) {
 	t.n = len(hdlc.Frame(t.bits[:0], p))
 }
 
+// Link is one endpoint of a duplex LAPM connection. Construct it with New.
+// The caller must serialize access and clock both directions even when idle.
 type Link struct {
 	caller, compression          bool
 	cmd                          byte
@@ -94,7 +99,8 @@ type Link struct {
 	unread                       []byte
 }
 
-// New prepares a link. Start it with the negotiated physical bit rate.
+// New prepares a link. Set caller on the originating endpoint only.
+// compression offers V.42bis but does not require the peer to accept it.
 func New(caller, compression bool) *Link {
 	l := &Link{caller: caller, compression: compression, cmd: 1}
 	if caller {
@@ -103,7 +109,8 @@ func New(caller, compression bool) *Link {
 	return l
 }
 
-// Start is called once, after physical training.
+// Start sets the physical rate in bits per second after initial training.
+// Call it once. Use Resume after subsequent retraining.
 func (l *Link) Start(rate int) {
 	l.rate = rate
 	l.deadline = uint64(rate * 3 / 4)
@@ -122,9 +129,14 @@ func (l *Link) Resume(rate int) {
 	l.arm()
 }
 
-func (l *Link) Stats() Stats    { return l.stats }
+// Stats returns a snapshot without clearing counters.
+func (l *Link) Stats() Stats { return l.stats }
+
+// Connected reports whether LAPM has completed setup and remains active.
 func (l *Link) Connected() bool { return l.state == active && l.err == nil }
-func (l *Link) Err() error      { return l.err }
+
+// Err returns the terminal link error, or nil during setup and normal operation.
+func (l *Link) Err() error { return l.err }
 
 // Idle reports whether all bytes taken from the source have been acknowledged.
 func (l *Link) Idle() bool { return l.va == l.vs && len(l.pending) == 0 }
@@ -156,8 +168,9 @@ func (l *Link) protocol() {
 	}
 }
 
-// NextBit returns a scrambled-modulator input bit. When the transmit window
-// has room, source fills up to len(dst) bytes, returning zero if idle.
+// NextBit advances the transmit clock and returns one bit for the physical
+// scrambler. When the window has room, source fills up to len(dst) bytes
+// and returns the count. Pass nil or return zero when no data is available.
 func (l *Link) NextBit(source func(dst []byte) int) byte {
 	if l.err != nil || l.rate == 0 {
 		return 1
@@ -313,7 +326,8 @@ func (l *Link) sendI(seq byte, s *slot) {
 	}
 }
 
-// ReceiveBit returns true when new application data is ready to read.
+// ReceiveBit consumes one descrambled bit (0 or 1). When it returns true,
+// drain application data with Read until it returns zero.
 func (l *Link) ReceiveBit(b byte) bool {
 	if l.err != nil || l.rate == 0 {
 		return false
