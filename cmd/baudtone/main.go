@@ -27,6 +27,9 @@ func parseStandard(name string) bt.Standard {
 			return s
 		}
 	}
+	if name == "auto" {
+		return bt.Auto
+	}
 	return 0
 }
 
@@ -35,7 +38,7 @@ func standardFlag(fs *flag.FlagSet, defaultStandard bt.Standard) *string {
 	for i, s := range standards {
 		names[i] = s.String()
 	}
-	return fs.String("standard", defaultStandard.String(), strings.Join(names, ", "))
+	return fs.String("standard", defaultStandard.String(), strings.Join(names, ", ")+", auto (V.8 live calls)")
 }
 
 func linkFlag(fs *flag.FlagSet, cfg *bt.Config) {
@@ -76,6 +79,7 @@ func run(args []string) error {
 	case "hayes":
 		return runHayes(args[1:])
 	case "standards":
+		fmt.Println("auto         V.8     negotiate a data modem over 8 kHz audio")
 		for _, s := range standards {
 			tx, rx, _ := bt.Config{Standard: s}.Channels()
 			modulation := "FSK"
@@ -308,10 +312,19 @@ func loop(cfg bt.Config, peer bt.Standard, imp simulation.Config, n int) error {
 	left, right := make([]byte, n), make([]byte, n)
 	src.Read(left)
 	src.Read(right)
+	caller := a.Config().Standard
+	auto := caller == bt.Auto || peer == bt.Auto
 	tx, _, _ := a.Config().Channels()
 	rx, _, _ := b.Config().Channels()
 	rate := min(tx.BitRate, rx.BitRate)
 	setup := 7*time.Second + 6*imp.Delay
+	if auto {
+		setup += 10 * time.Second
+		// Allow for a V.23 peer's 75 bit/s reverse channel.
+		if peer == bt.V23 || caller == bt.V23 {
+			rate = 75
+		}
+	}
 	if tx.Baud == 2400 || rx.Baud == 2400 {
 		// V.32bis can negotiate down to 4800 on a noisy line.
 		rate = min(rate, 4800)
@@ -335,7 +348,10 @@ func loop(cfg bt.Config, peer bt.Standard, imp simulation.Config, n int) error {
 		return bad
 	}
 	bad := diff(result.ReceivedByOriginator, right) + diff(result.ReceivedByAnswerer, left)
-	fmt.Printf("%s ↔ %s (%d/%d bps): %d bits, %d errors, BER %.6g, simulated %s, elapsed %s\n", a.Config().Standard, peer, a.Stats().TxBitRate, b.Stats().TxBitRate, n*16, bad, float64(bad)/float64(n*16), result.Duration, time.Since(start))
+	if auto {
+		fmt.Printf("Selected profiles: %s ↔ %s (V.8: %t)\n", a.Stats().Standard, b.Stats().Standard, a.Stats().V8 && b.Stats().V8)
+	}
+	fmt.Printf("%s ↔ %s (%d/%d bps): %d bits, %d errors, BER %.6g, simulated %s, elapsed %s\n", caller, peer, a.Stats().TxBitRate, b.Stats().TxBitRate, n*16, bad, float64(bad)/float64(n*16), result.Duration, time.Since(start))
 	if cfg.Link != bt.NoLink {
 		x, y := a.Stats().Link, b.Stats().Link
 		fmt.Printf("LAPM: %d information octets, %d bad frames, %d retransmissions, V.42bis TX/RX: %t/%t\n", x.TxOctets+y.TxOctets, x.BadFrames+y.BadFrames, x.Retransmissions+y.Retransmissions, x.TxCompression, x.RxCompression)

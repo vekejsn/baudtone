@@ -3,8 +3,9 @@
 [Documentation](README.md) / Languages / Go
 
 Use `baudtone` directly when your application owns the audio clock.
-If you already have a SIP destination, the [SIP example](sip.md#local-data-call)
-gives you a byte stream and handles the audio for you.
+For SIP, start with a [single call](sip.md#local-data-call) or a
+[concurrent listener](sip.md#listen-for-concurrent-calls-in-go). Both
+give you a byte stream and handle the audio for you.
 
 ## Import a local checkout
 
@@ -164,6 +165,25 @@ Call `conn.SetDeadline` for stream I/O, `conn.Drain(ctx)` after the last
 write and `conn.Close()` to release both resources. See
 [stream completion](sip.md#deadlines-and-delivery) for what `Drain` guarantees.
 
+## WAV files and G.711 samples
+
+Use `baudtone/wav` for mono signed 16-bit PCM. Open an `io.Reader` with
+`r, err := wav.NewReader(src)` and match the modem's `SampleRate` to
+`r.SampleRate`. Pass only the first `n` samples from `r.ReadPCM(buf)`
+to `m.Receive`. A normal end returns `io.EOF`; `wav.ErrFormat` indicates
+an unsupported format. See [recording profiles](cli.md#wav-files) for
+the role and training settings.
+
+For output, `wav.NewWriter(dst, rate)` needs an `io.WriteSeeker` so
+`Close` can update the RIFF lengths. Call `WritePCM` for each block,
+check the writer's `Close` error, then close the underlying file yourself.
+
+For a G.711 payload, `baudtone/codec/g711` converts one sample at a time:
+`EncodeA` and `DecodeA` for PCMA, `EncodeMu` and `DecodeMu` for PCMU.
+Each payload byte represents one PCM sample. A 20 ms packet at 8 kHz
+therefore holds 160 bytes before RTP headers. A SIP modem call already
+performs this conversion.
+
 ## ADPCM packets
 
 [`baudtone/codec/g726`](../codec/g726/g726.go) accepts 8 kHz mono PCM.
@@ -220,7 +240,7 @@ and `DecodeLow` for one 8 kHz sample per word with no upper-band audio.
 | Error | Action |
 |---|---|
 | `bt.ErrConfig` | Check the [settings and limits](modem.md#defaults-and-limits), including combinations such as raw mode with V.42. |
-| `bt.ErrMode` | Match `Write`/`ReadAvailable` or `WriteBits`/`ReadBits` to the configured mode. |
+| `bt.ErrMode` | For PCM, match byte or bit operations to `RawBits`. During V.8 setup, check the common modem families and LAPM requirement. For SIP, check the offered media and codecs. |
 | `bt.ErrFull` | Retain only the unaccepted suffix and advance the transmit clock. |
 | `bt.ErrTimeout` | Check training events and the receive clock. Reset before trying again. |
 | `bt.ErrDisconnected` | Finish reading queued data, then reset or close. |

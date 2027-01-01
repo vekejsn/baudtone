@@ -1,5 +1,6 @@
 use crate::{check, count, ffi, status, Error, Handle, LinkStats, Result, Stats};
 
+/// Local modem profile. Capped V.32bis profiles also allow lower rates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
 pub enum Standard {
@@ -16,8 +17,11 @@ pub enum Standard {
     V32bisAt9600 = 11,
     V32bisAt7200 = 12,
     V32bisAt4800 = 13,
+    /// Negotiate V.8 or detect a legacy peer on duplex 8000 Hz PCM.
+    Auto = 14,
 }
 
+/// Set opposite roles on a PCM pair. SIP selects the role automatically.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
 pub enum Role {
@@ -25,6 +29,7 @@ pub enum Role {
     Answer = 1,
 }
 
+/// Optional parity bit in asynchronous serial framing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
 pub enum Parity {
@@ -33,6 +38,7 @@ pub enum Parity {
     Odd = 2,
 }
 
+/// V.42 requires LAPM in duplex 8N1 byte mode. V.42bis also offers compression.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
 pub enum Link {
@@ -47,14 +53,19 @@ pub struct Config {
     pub standard: Standard,
     pub role: Role,
     pub link: Link,
+    /// Enable V.32bis retraining. Use LAPM to recover in-flight data.
     pub auto_retrain: bool,
     pub sample_rate: u32,
     pub data_bits: u32,
     pub parity: Parity,
     pub stop_bits: u32,
+    /// Swap V.23's 75 and 1200 bit/s directions.
     pub reverse_channels: bool,
+    /// Bypass serial framing. Read and write one bit per byte.
     pub raw_bits: bool,
+    /// Hold queued data until carrier acquisition and the end of the lead.
     pub wait_carrier: bool,
+    /// Disable the initial mark preamble.
     pub immediate: bool,
     pub lead_ms: u32,
     pub timeout_ms: u32,
@@ -118,6 +129,7 @@ impl Config {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Modem lifecycle from idle through training, connection and teardown.
 pub enum State {
     Idle,
     Originating,
@@ -130,6 +142,7 @@ pub enum State {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Reason for a queued modem event.
 pub enum EventKind {
     CarrierDetected,
     CarrierLost,
@@ -145,10 +158,12 @@ pub enum EventKind {
     RateNegotiated,
     LinkEstablished,
     LinkFailed,
+    StandardSelected,
     Unknown(i32),
 }
 
 #[derive(Debug, Clone, Copy)]
+/// Notification timestamped by the receive sample counter.
 pub struct Event {
     pub sample_index: u64,
     pub value: f64,
@@ -163,6 +178,7 @@ pub struct Modem {
 }
 
 impl Modem {
+    /// Validate the profile and create an idle modem. Pump both PCM directions to train.
     pub fn new(config: Config) -> Result<Self> {
         let handle = Handle::create(|out| unsafe {
             ffi::bt_create_link(&config.native(), config.link_flags(), out)
@@ -186,26 +202,32 @@ impl Modem {
         })
     }
 
+    /// Start explicitly. PCM transfers and writes start an idle modem automatically.
     pub fn start(&self) -> Result<()> {
         status(unsafe { ffi::bt_start(self.handle.0) })
     }
 
+    /// Clear queues and counters and return to idle with the same configuration.
     pub fn reset(&self) -> Result<()> {
         status(unsafe { ffi::bt_reset(self.handle.0) })
     }
 
+    /// Disconnect. Read buffered input before resetting.
     pub fn hangup(&self) -> Result<()> {
         status(unsafe { ffi::bt_hangup(self.handle.0) })
     }
 
+    /// Queue a serial BREAK in milliseconds. Requires byte mode without LAPM.
     pub fn send_break(&self, ms: u32) -> Result<()> {
         status(unsafe { ffi::bt_send_break(self.handle.0, ms) })
     }
 
+    /// True after training and any required link setup.
     pub fn carrier(&self) -> Result<bool> {
         Ok(check(unsafe { ffi::bt_carrier(self.handle.0) })? != 0)
     }
 
+    /// Read the current training or connection state.
     pub fn state(&self) -> Result<State> {
         Ok(match check(unsafe { ffi::bt_state(self.handle.0) })? {
             0 => State::Idle,
@@ -220,10 +242,12 @@ impl Modem {
         })
     }
 
+    /// Fill the entire buffer, including training or idle samples.
     pub fn transmit(&self, pcm: &mut [i16]) -> Result<()> {
         status(unsafe { ffi::bt_transmit(self.handle.0, pcm.as_mut_ptr(), count(pcm.len())?) })
     }
 
+    /// Decode incoming mono samples at the configured sample rate.
     pub fn receive(&self, pcm: &[i16]) -> Result<()> {
         status(unsafe { ffi::bt_receive(self.handle.0, pcm.as_ptr(), count(pcm.len())?) })
     }
@@ -248,28 +272,34 @@ impl Modem {
         check(unsafe { read(self.handle.0, dst.as_mut_ptr(), count(dst.len())?) })
     }
 
+    /// Return PCM counters and receiver measurements without clearing them.
     pub fn stats(&self) -> Result<Stats> {
         let mut stats = Stats::default();
         status(unsafe { ffi::bt_stats(self.handle.0, &mut stats) })?;
         Ok(stats)
     }
 
+    /// Number of retrains since creation or reset.
     pub fn retrains(&self) -> Result<u64> {
         self.handle.retrains()
     }
 
+    /// Snapshot of LAPM frame counts and compression directions.
     pub fn link_stats(&self) -> Result<LinkStats> {
         self.handle.link_stats()
     }
 
+    /// Transmit bit/s, zero before carrier acquisition.
     pub fn tx_bit_rate(&self) -> Result<u32> {
         Ok(check(unsafe { ffi::bt_tx_bit_rate(self.handle.0) })? as u32)
     }
 
+    /// Receive bit/s, zero before carrier acquisition.
     pub fn rx_bit_rate(&self) -> Result<u32> {
         Ok(check(unsafe { ffi::bt_rx_bit_rate(self.handle.0) })? as u32)
     }
 
+    /// Remove the oldest queued event, or return `Ok(None)` when empty.
     pub fn next_event(&self) -> Result<Option<Event>> {
         let mut e = ffi::Event::default();
         if check(unsafe { ffi::bt_next_event(self.handle.0, &mut e) })? == 0 {
@@ -290,6 +320,7 @@ impl Modem {
             12 => EventKind::RateNegotiated,
             13 => EventKind::LinkEstablished,
             14 => EventKind::LinkFailed,
+            15 => EventKind::StandardSelected,
             n => EventKind::Unknown(n),
         };
         Ok(Some(Event {

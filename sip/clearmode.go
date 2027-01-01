@@ -67,7 +67,10 @@ func (p *Phone) startClear(a *audio) (*ClearCall, error) {
 	return &ClearCall{a}, nil
 }
 
-func (c *ClearCall) Close() error          { return c.a.Close() }
+// Close ends the call and unblocks pending packet I/O.
+func (c *ClearCall) Close() error { return c.a.Close() }
+
+// Done closes when the media session ends.
 func (c *ClearCall) Done() <-chan struct{} { return c.a.closed }
 
 // ClearPacket preserves RTP continuity information for the bearer decoder.

@@ -117,12 +117,24 @@ pointers to caller buffers.
 | Handle | Create | Operations |
 |---|---|---|
 | Modem | `bt_create`, `bt_create_link`, `bt_create_simplex` | `bt_transmit`, `bt_receive`, data queues, `bt_reset`, `bt_next_event`, `bt_stats` |
-| Phone | `bt_phone_create` | `bt_dial`, `bt_accept`, their `_link` variants and `bt_fax_*` |
+| Phone | `bt_phone_create`, `bt_phone_create_codecs`, `bt_phone_create_media` | `bt_dial`, `bt_accept`, their `_link` variants, `bt_register` and `bt_fax_*` |
+| Registration | `bt_register` | `bt_registration_done`, `bt_destroy` to unregister |
 | Connected call | Successful dial or accept | Blocking `bt_call_read`, `bt_call_write`, deadline, drain and RTP DTMF |
 | In-band tones | `bt_dtmf_create` | `bt_dtmf_queue`, `bt_dtmf_generate`, `bt_dtmf_detect` |
 
-`bt_tx_bit_rate`, `bt_rx_bit_rate` and `bt_link_stats` accept either
+`bt_tx_bit_rate`, `bt_rx_bit_rate`, `bt_retrains` and `bt_link_stats` accept either
 a modem or a call handle. Use `bt_stats` for modem-only PCM counters.
+
+For a PCM modem, `bt_start` is optional. The first write or PCM transfer
+starts it. `bt_state` returns the state enum, while `bt_carrier` returns
+1 when connected or 0 otherwise. Check both for negative errors.
+`bt_send_break(modem, ms)` queues a serial BREAK; raw and LAPM modes
+reject it. After `bt_hangup`, read any buffered bytes before `bt_reset`
+or `bt_destroy`.
+
+Set `cfg.standard = BT_AUTO` for [V.8 selection](modem.md#v8-data-calls).
+On PCM handles, `bt_next_event` reports `BT_STANDARD_SELECTED` with the
+local profile in `value`. Read the bit rates after carrier acquisition.
 
 Check signed results **before** converting to `size_t`. Constructors and
 PCM transfers return `BT_OK` on success. Byte and bit transfers return
@@ -137,7 +149,7 @@ the remaining suffix. `bt_read` returns zero for an empty queue.
 | −3 | `BT_NO_CARRIER` | Reset a disconnected modem or establish another call. |
 | −4 | `BT_TIMEOUT` | Check training, setup or the active deadline. |
 | −5 | `BT_FULL` | Clock the transmitter or tone generator before retrying. |
-| −6 | `BT_WRONG_MODE` | Check raw/serial selection or RTP event negotiation. |
+| −6 | `BT_WRONG_MODE` | Check raw/serial selection, V.8 capabilities, SIP codecs or RTP event negotiation. |
 | −7 | `BT_IO` | Check transport, file or protocol failure. |
 
 ## Use a SIP byte stream

@@ -13,6 +13,8 @@ import (
 	"baudtone/serial"
 )
 
+// Standard selects a fixed modem profile or Auto for V.8 negotiation.
+// Capped V.32bis profiles also advertise lower rates.
 type Standard uint8
 
 // LinkMode selects an optional reliable byte stream above the physical modem.
@@ -38,6 +40,7 @@ const (
 	V32bisAt9600
 	V32bisAt7200
 	V32bisAt4800
+	Auto // ITU-T V.8 data call negotiation
 )
 
 // V.32bis profiles advertise all supported rates up to the cap.
@@ -56,6 +59,7 @@ var v32Profiles = map[Standard]struct {
 	V32bisAt4800:  {"v32bis-4800", 4800, true},
 }
 
+// String returns the profile name used by the CLI.
 func (s Standard) String() string {
 	switch s {
 	case V21:
@@ -70,6 +74,8 @@ func (s Standard) String() string {
 		return "bell212a"
 	case V22bis:
 		return "v22bis"
+	case Auto:
+		return "auto"
 	}
 	if profile, ok := v32Profiles[s]; ok {
 		return profile.name
@@ -77,6 +83,7 @@ func (s Standard) String() string {
 	return "unknown"
 }
 
+// Role selects the local end of a call. A PCM pair needs opposite roles.
 type Role uint8
 
 const (
@@ -84,19 +91,32 @@ const (
 	Answer
 )
 
+// SerialConfig describes asynchronous byte framing. The default is 8N1.
 type SerialConfig = serial.Config
 
+// Serial8N1 selects eight data bits, no parity and one stop bit.
 func Serial8N1() SerialConfig { return SerialConfig{DataBits: 8, StopBits: 1} }
+
+// Serial7E1 selects seven data bits, even parity and one stop bit.
 func Serial7E1() SerialConfig { return SerialConfig{DataBits: 7, Parity: serial.Even, StopBits: 1} }
+
+// Serial7O1 selects seven data bits, odd parity and one stop bit.
 func Serial7O1() SerialConfig { return SerialConfig{DataBits: 7, Parity: serial.Odd, StopBits: 1} }
+
+// Serial8E1 selects eight data bits, even parity and one stop bit.
 func Serial8E1() SerialConfig { return SerialConfig{DataBits: 8, Parity: serial.Even, StopBits: 1} }
+
+// Serial8N2 selects eight data bits, no parity and two stop bits.
 func Serial8N2() SerialConfig { return SerialConfig{DataBits: 8, StopBits: 2} }
 
+// CarrierConfig sets the detection threshold and how long the signal must
+// persist or disappear. Defaults are -42 dBm0, 20 ms acquisition and 60 ms loss.
 type CarrierConfig struct {
 	ThresholdDBm0 float64
 	Acquire, Loss time.Duration
 }
 
+// TrainingConfig controls startup and recovery. Durations use the PCM clock.
 type TrainingConfig struct {
 	// AutoRetrain enables V.32bis retraining on sustained poor reception
 	// or a peer's retrain request. Use LAPM for recovery of in-flight data.
@@ -116,21 +136,29 @@ type TrainingConfig struct {
 	GuardToneHz int
 }
 
+// Config describes one modem. Standard is required. The default role is
+// Originate with 8000 Hz mono audio, 8N1 serial framing and no link protocol.
+// Auto and the V.32 family require duplex 8000 Hz audio.
 type Config struct {
-	Standard        Standard
-	Link            LinkMode
+	Standard Standard
+	// Standards restricts Auto to these profiles. A nil list offers V.32bis,
+	// V.22bis and, without LAPM, V.23 and V.21.
+	Standards       []Standard
+	Link            LinkMode // V42 and V42bis require duplex 8N1 byte mode
 	Role            Role
 	SampleRate      int
 	Serial          SerialConfig
 	Carrier         CarrierConfig
 	Training        TrainingConfig
-	TxLevelDBm0     float64
+	TxLevelDBm0     float64 // default -14
 	TimingGain      float64 // fraction of measured edge error to correct; default 0.18
-	ReverseChannels bool
-	RawBits         bool
-	BufferSize      int
+	ReverseChannels bool    // swap the two V.23 directions
+	RawBits         bool    // use WriteBits and ReadBits instead of serial bytes
+	BufferSize      int     // capacity of each data queue, default 8192 elements
 }
 
+// Audio provides paced, signed mono PCM. ReadPCM and WritePCM transfer
+// whole blocks and can run concurrently. Close must unblock both directions.
 type Audio interface {
 	SampleRate() int
 	ReadPCM(context.Context, []int16) error
@@ -154,13 +182,14 @@ type Channel struct {
 }
 
 // Channels returns the local transmit and receive channel assignments.
+// Auto initially uses the V.21 channels for call negotiation.
 func (c Config) Channels() (tx, rx Channel, err error) {
 	if c.Role > Answer || (c.ReverseChannels && c.Standard != V23) {
 		err = ErrConfig
 		return
 	}
 	switch c.Standard {
-	case V21:
+	case V21, Auto:
 		tx = Channel{Baud: 300, Mark: 980, Space: 1180}
 		rx = Channel{Baud: 300, Mark: 1650, Space: 1850}
 	case V23:
@@ -206,7 +235,14 @@ func (c *Config) defaults() error {
 		c.SampleRate = 8000
 	}
 	_, isV32 := v32Profiles[c.Standard]
-	if c.Training.AutoRetrain && !v32Profiles[c.Standard].bis {
+	if c.Standard == Auto {
+		if err := c.initV8(); err != nil {
+			return err
+		}
+	} else if c.Standards != nil {
+		return ErrConfig
+	}
+	if c.Training.AutoRetrain && !v32Profiles[c.Standard].bis && c.Standard != Auto {
 		return ErrConfig
 	}
 	if isV32 {
@@ -222,7 +258,7 @@ func (c *Config) defaults() error {
 	}
 	if c.Link != NoLink && (c.Link > V42bis || c.RawBits || c.Serial != Serial8N1() ||
 		c.Training.BypassHandshake || c.Training.Immediate ||
-		c.Standard != V22 && c.Standard != V22bis && c.Standard != Bell212A && !isV32) {
+		c.Standard != V22 && c.Standard != V22bis && c.Standard != Bell212A && !isV32 && c.Standard != Auto) {
 		return ErrConfig
 	}
 	if c.BufferSize == 0 {

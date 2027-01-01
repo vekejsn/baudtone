@@ -67,6 +67,7 @@ pub struct Event {
     pub error: i32,
 }
 
+/// Audio packet counts, missing 8 kHz samples, jitter in ns and clock drift in ppm.
 #[repr(C)]
 #[derive(Debug, Default, Clone, Copy)]
 pub struct RtpStats {

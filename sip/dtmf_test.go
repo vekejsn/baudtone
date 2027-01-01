@@ -34,12 +34,11 @@ func TestTelephoneEventOffer(t *testing.T) {
 				event.PayloadType = pt
 				codecs = append(codecs, event)
 			}
+			// This peer only originates calls. Let sipgo open the client socket
+			// on INVITE instead of racing a background listener for the port.
 			peer := diago.NewDiago(ua,
 				diago.WithTransport(diago.Transport{Transport: "udp", BindHost: "127.0.0.1"}),
 				diago.WithMediaConfig(diago.MediaConfig{Codecs: codecs}))
-			if err := peer.ServeBackground(ctx, func(*diago.DialogServerSession) {}); err != nil {
-				t.Fatal(err)
-			}
 			target := wire.Uri{Scheme: "sip", User: "test", Host: "127.0.0.1", Port: port}
 			type result struct {
 				dialog *diago.DialogClientSession

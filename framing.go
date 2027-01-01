@@ -104,7 +104,7 @@ func (m *modem) read(dst []byte, raw bool) (int, error) {
 func (m *modem) SendBreak(d time.Duration) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.cfg.RawBits || m.link != nil {
+	if m.cfg.RawBits || m.cfg.Link != NoLink {
 		return ErrMode
 	}
 	if d <= 0 || d > time.Hour {

@@ -33,6 +33,49 @@ four with `io.ReadFull`, checks `PING`, writes `PONG` and waits for its
 link acknowledgment. The answerer keeps the reverse channel open until
 the caller hangs up.
 
+### Listen for concurrent calls in Go
+
+Run the listener instead of `answer`. For example, to allow two calls at once:
+
+```sh
+go run ./examples/sip listen -max-calls 2
+```
+
+Run `go run ./examples/sip dial` in multiple terminals. Calls count
+against the limit from the start of training until close. Extra callers
+receive SIP 486 Busy Here. Omit `-max-calls` or set it to `0` for no
+application limit. Press Ctrl+C to stop accepting calls and let active
+calls finish.
+
+The [listener loop](../examples/sip/main.go) shares one `sip.Phone` and
+signaling port. Each `WaitRing` result goes to a goroutine **before**
+`ring.Answer` waits up to 15 seconds for carrier and link setup. This lets
+other callers train at the same time. Each gets its own modem, RTP session
+and `*stream.Conn` implementing `net.Conn`.
+
+To adapt the [example](../examples/sip/main.go), keep the `listen` loop
+and replace the PING/PONG exchange in `exchange` with your protocol.
+Keep `defer call.Close()` in the per-call function so a completed call
+releases its slot. For a single call, `phone.Accept(ctx, cfg)` covers
+both the wait for a ring and training with one deadline.
+
+To let each call select its own modem, start the listener with
+`go run ./examples/sip listen -v8 -max-calls 2`. Try these callers:
+
+```sh
+go run ./examples/sip dial -v8
+go run ./examples/sip dial
+```
+
+On a clean local call the first pair uses [V.8](modem.md#v8-data-calls)
+to select V.32bis at 14400 bit/s. The second caller uses fixed V.22bis
+at 2400 bit/s. Both use the same SIP port.
+
+The example sets `Link: bt.V42bis` on both ends. For a plain 8N1 peer
+without LAPM, omit `Link` on both ends. SIP negotiates the audio codec;
+the modems [negotiate the line rate](modem.md#training-and-fallback)
+over that audio.
+
 ## Configure the endpoint
 
 | `sip.Config` field | Default | When to change it |
@@ -230,10 +273,23 @@ you need that guarantee. `Read` may return part of a message. Use a
 length prefix, fixed record size or delimiter and bound the read.
 After a remote hangup, `Read` returns bytes already received before it
 reports the terminal error. Calling `Close` discards any unread bytes.
+Use `SetReadDeadline` and `SetWriteDeadline` for different limits in each
+direction. Canceling the setup context after a successful `Dial` or
+`Answer` leaves the established call open.
 
 In C the equivalent operations are `bt_call_deadline`,
 `bt_call_drain` and `bt_destroy`. In Python use `deadline`, `drain`
 and a `with` block. See the [C guide](c.md#use-a-sip-byte-stream).
+
+### Inspect a connected call
+
+| Question | Go API |
+|---|---|
+| Which addresses carry audio? | `conn.LocalAddr()` and `conn.RemoteAddr()` report RTP endpoints. Use `ring.Caller()` for the SIP From user. |
+| Which audio encoding did SIP choose? | `conn.AudioCodec()` reports the RTP codec. `conn.RTPStats()` reports loss, jitter and codec changes. |
+| Did V.8 select a modem? | `s := conn.Stats()` gives `s.V8` and the local profile `s.Standard`. A fixed profile or legacy fallback reports `false`. |
+| How fast is the line? | `s.TxBitRate` and `s.RxBitRate` can differ. `conn.LineRate()` reports the faster direction. |
+| Is the link ready? | `conn.Carrier()` reports readiness. `conn.State()` distinguishes training and disconnection. For V.42, inspect `s.Link` for retransmissions and compression. |
 
 ## Keypad signaling
 
@@ -295,6 +351,7 @@ calls accept 97–127 except 101 (Diago reserves 96 and 101). Answering a
 voice-only offer as CLEARMODE returns SIP 488.
 
 Use one reader and one writer per `ClearCall`. `ReadPacket()` returns
+`(sip.ClearPacket, error)`. The packet contains
 the payload, sequence number, RTP timestamp and SSRC. Copy `Payload`
 before the next read if you need to keep it. `WritePacket(payload)`
 sends exactly 160 bytes every 20 ms. Supply idle bytes between frames.
@@ -307,6 +364,8 @@ Your application handles bit order, framing and lost packets.
 |---|---|
 | `address already in use` | Stop the previous example or change both the listener port and destination URI. |
 | No incoming ring | Check the bind IP, SIP route and UDP signaling port. Loopback works only on one machine. |
+| SIP 486 Busy Here | Check for an explicit `ring.Reject()` or a full listener. `-max-calls` counts calls still training. |
 | SIP 488 | Check that both sides permit a common codec or support the selected non-audio media type. |
+| `bt.ErrMode` during V.8 | Check `Config.Standards` for a common family. A V.42 or V.42bis endpoint requires LAPM support from its peer. |
 | Call answers but no carrier | Verify bidirectional RTP, standard, V.23 channel assignment and [link settings](modem.md#v42-and-v42bis). |
 | Short final message | Check the read loop. Keep the peer connected until the writer finishes `Drain`. |

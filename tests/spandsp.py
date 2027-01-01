@@ -12,11 +12,23 @@ class Spec(c.Structure):
                                         ("space", "mark", "level", "threshold", "baud")]
 
 
+class V8Params(c.Structure):
+    _fields_ = [("status", c.c_int), ("gateway", c.c_bool)] + [
+        (name, c.c_int32) for name in
+        ("tone", "send_ci", "v92", "function", "modes", "protocol", "pstn", "nsf", "pcm", "t66")]
+
+
 lib = c.CDLL(ctypes.util.find_library("spandsp") or "libspandsp.so")
 specs = (Spec * 6).in_dll(lib, "preset_fsk_specs")
 ptr, integer = c.c_void_p, c.c_int
 get_bit = c.CFUNCTYPE(integer, ptr)
 put_bit = c.CFUNCTYPE(None, ptr, integer)
+v8_result = c.CFUNCTYPE(None, ptr, c.POINTER(V8Params))
+lib.v8_init.argtypes = [ptr, c.c_bool, c.POINTER(V8Params), v8_result, ptr]
+lib.v8_init.restype = ptr
+lib.v8_free.argtypes = [ptr]
+for fn in (lib.v8_tx, lib.v8_rx):
+    fn.argtypes = [ptr, ptr, integer]
 lib.fsk_tx_init.argtypes = [ptr, c.POINTER(Spec), get_bit, ptr]
 lib.fsk_rx_init.argtypes = [ptr, c.POINTER(Spec), integer, put_bit, ptr]
 for fn in (lib.fsk_tx_init, lib.fsk_rx_init):
@@ -52,6 +64,41 @@ def serial(data):
 
 
 class Interop(unittest.TestCase):
+    def test_v8(self):
+        # Restrict SpanDSP to the V.22 family, forcing BaudTone to skip V.32.
+        for role in (bt.ORIGINATE, bt.ANSWER):
+            with self.subTest(role=role):
+                reports = []
+                v22 = 1 << 2
+
+                @v8_result
+                def report(_, result):
+                    r = result.contents
+                    reports.append((r.status, r.function, r.modes))
+                    if r.status == 1:  # V8_OFFERED: select the joint menu
+                        r.modes &= v22
+
+                # ANSam with reversals, V-series data, no V.92 or T.66.
+                params = V8Params(tone=5, v92=-1, function=6, modes=v22, nsf=-1, t66=-1)
+                remote = lib.v8_init(None, role == bt.ANSWER, c.byref(params), report, None)
+                self.assertTrue(remote)
+                try:
+                    with bt.Modem(bt.AUTO, role) as m:
+                        selected = []
+                        for _ in range(800):
+                            pcm = array("h", [0]) * 80
+                            tx = m.transmit(80)
+                            lib.v8_tx(remote, pcm.buffer_info()[0], 80)
+                            lib.v8_rx(remote, tx.buffer_info()[0], 80)
+                            m.receive(pcm)
+                            selected.extend(e.value for e in m.events() if e.type == 15)
+                            if selected and reports and reports[-1][0] == 2:
+                                break
+                        self.assertEqual(selected, [bt.V22BIS], reports)
+                        self.assertEqual(reports[-1], (2, 6, v22))
+                finally:
+                    lib.v8_free(remote)
+
     def test_dtmf(self):
         digits = b"123A456B789C*0#D00"
         tx = lib.dtmf_tx_init(None, None, None)

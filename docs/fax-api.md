@@ -205,6 +205,15 @@ The [packet-loss example](../fax/terminal_test.go) demonstrates redundancy
 and ECM recovery. The [real-time runner](../fax/relay_call.go) shows how
 to coordinate the timer, a blocking reader and cancellation.
 
+For packet-level access, `transport.Parameters()` returns the negotiated
+IFP version, datagram size limit and maximum fax rate. Use `t38.Parse`
+on the IFP message inside the decoder callback, not on the full datagram.
+`packet.Count == 0` identifies an indicator. Otherwise, inspect
+`packet.Fields[:packet.Count]` and copy any data you keep before reusing
+the input buffer. `t38.ErrPacket` signals an invalid or unsupported packet.
+Use `t38.AppendIndicator` or `t38.AppendData` to construct an IFP message
+before wrapping it with `encoder.Encode`.
+
 ## Rust
 
 Use [`Phone::send_fax` and `Phone::receive_fax`](rust.md#fax-files)

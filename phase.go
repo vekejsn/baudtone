@@ -36,7 +36,7 @@ func (m *modem) initPhase(tx, rx Channel) {
 		bypass: c.Training.BypassHandshake || c.Training.Immediate,
 	}
 	m.psk = p
-	if c.Standard == V22bis {
+	if m.stats.Standard == V22bis {
 		m.initBis()
 	}
 	if hz := c.Training.GuardToneHz; hz != 0 && c.Role == Answer {
@@ -274,7 +274,7 @@ func (m *modem) receivePhase(x int16) error {
 func (m *modem) phaseConnected() {
 	m.state = Connected
 	m.stats.TxBitRate, m.stats.RxBitRate = m.txBitRate, m.txBitRate
-	if m.cfg.Standard == V22bis || m.qam32 != nil {
+	if m.stats.Standard == V22bis || m.qam32 != nil {
 		m.event(RateNegotiated, nil).Value = float64(m.txBitRate)
 	}
 	m.event(TrainingCompleted, nil)

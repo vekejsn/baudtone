@@ -10,7 +10,7 @@ maps them to other languages.
 
 ## Standards and channels
 
-Set the standard on **both** endpoints. Give the caller the originate
+Choose a fixed standard or [automatic selection](#v8-data-calls) on each endpoint. Give the caller the originate
 role and its peer the answer role. Each endpoint receives on the other
 endpoint's transmit channel. In the frequency columns, a pair denotes
 mark/space (binary 1/0); a single value denotes a carrier.
@@ -46,6 +46,7 @@ The Go and Python examples import `baudtone` as `bt`. For Rust, see
 | Setting | Go | C and C++ | Python |
 |---|---|---|---|
 | Start with defaults | `bt.Config{Standard: bt.V21}` | `bt_default_config()` | `bt.Modem()` |
+| Negotiate with V.8 | `Standard: bt.Auto` | `standard = BT_AUTO` | `standard=bt.AUTO` |
 | Select V.22bis | `Standard: bt.V22bis` | `cfg.standard = BT_V22BIS` | `standard=bt.V22BIS` |
 | Select V.32 | `Standard: bt.V32` | `cfg.standard = BT_V32` | `standard=bt.V32` |
 | Limit V.32 to 4800 bit/s | `Standard: bt.V32At4800` | `cfg.standard = BT_V32_4800` | `standard=bt.V32_4800` |
@@ -136,6 +137,52 @@ invalid. Use `WriteBits` and `ReadBits` in Go, `bt_write_bits` and
 `bt_read_bits` in C. Python's `read` and `write` switch automatically.
 
 ## Training and fallback
+
+### V.8 data calls
+
+Set `Standard: bt.Auto` on both modems for ITU-T V.8 negotiation. Use
+`--standard auto` for loopback, benchmark and Hayes, or `Standard::Auto`
+in Rust. In Go, restrict the offer with `Standards`:
+
+```go
+cfg := bt.Config{
+    Standard: bt.Auto,
+    Standards: []bt.Standard{bt.V32bisAt9600, bt.V22bis},
+    Link: bt.V42bis,
+}
+```
+
+The answerer sends a 2100 Hz amplitude-modulated answer tone with phase
+reversals (ANSam). The caller sends a call menu (CM) on V.21 channel 1.
+The answerer replies with the common capabilities (JM) on channel 2.
+Each side requires two identical menus. The caller confirms with CJ.
+Only then does the chosen modem train. Optional CI, V.8bis, fax menus
+and negotiation of V.34 or higher modes are outside this data profile.
+
+The default preference is V.32bis, V.22bis, duplex V.23, then V.21.
+The list restricts the available families; its order does not change
+their priority. A V.8 capability bit covers both the base and bis versions.
+Use one local profile per family to set a rate cap. `Config().Standard`
+stays `Auto`. `Stats().Standard` gives the selected local profile,
+`Stats().V8` confirms the exchange, and `TxBitRate` and `RxBitRate`
+give the actual rates after training.
+
+With `Link: bt.V42` or `bt.V42bis`, only the V.32 and V.22 families are
+available. An incompatible menu or a missing required LAPM capability
+returns `bt.ErrMode`. Compression is negotiated later by the link layer.
+
+For peers without V.8, Auto listens for V.32 startup signals and V.21
+or V.23 idle marks. An originating Auto modem also recognizes V.22's
+answering carrier. An answering Auto modem tries V.22bis after the answer
+tone if the caller stays silent and that family is enabled. These legacy
+paths report `Stats().V8 == false`. Use a fixed profile for Bell modems,
+reversed V.23 or one-way recordings.
+
+Auto requires two-way 8 kHz PCM and controls the answer tone and carrier
+wait. `Training.Timeout` covers negotiation and training together. `Reset`
+discards the previous selection and starts with the original offer.
+
+### Fixed modem families
 
 **V.22 and Bell 212A.** Both roles must run both PCM directions during
 training. The caller waits for an answer, then sends scrambled marks.
@@ -252,6 +299,7 @@ See [event and statistics definitions](../events.go).
 | Observation | Interpretation or next check |
 |---|---|
 | `TrainingFailed` or rates remain zero | Check opposite roles, channel reversal, sample rates and the idle lead. |
+| `StandardSelected` | Auto chose the local profile identified by `Value`. Wait for carrier before reading the line rate. |
 | `RateNegotiated` | `Value` gives the negotiated rate in bit/s. A V.22 peer limits V.22bis to 1200. |
 | `LinkFailed` after carrier detection | Check the peer's LAPM support and reverse audio path. |
 | `FramingErrors` or `ParityErrors` increases | Match serial formats and inspect line noise. |

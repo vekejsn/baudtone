@@ -31,6 +31,7 @@ pub struct PhoneConfig<'a> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Select audio over G.711 or a direct T.38 image session.
 pub enum FaxTransport {
     G711,
     T38,
@@ -49,15 +50,18 @@ pub struct Registration {
 }
 
 impl Registration {
+    /// True when the refresh loop has stopped.
     pub fn done(&self) -> Result<bool> {
         Ok(check(unsafe { ffi::bt_registration_done(self.handle.0) })? != 0)
     }
+    /// Unregister and report any terminal registration error.
     pub fn close(mut self) -> Result<()> {
         self.handle.close()
     }
 }
 
 impl Phone {
+    /// Bind a UDP phone offering PCMA and PCMU. Port zero selects a free port.
     pub fn new(config: PhoneConfig<'_>) -> Result<Self> {
         let names = if config.mulaw {
             "PCMU,PCMA"
@@ -193,16 +197,19 @@ pub struct Call {
 }
 
 impl Call {
+    /// Number of retrains on this call.
     pub fn retrains(&self) -> Result<u64> {
         self.handle.retrains()
     }
 
+    /// Snapshot of audio packet delivery, jitter and codec changes.
     pub fn rtp_stats(&self) -> Result<ffi::RtpStats> {
         let mut stats = ffi::RtpStats::default();
         status(unsafe { ffi::bt_call_rtp_stats(self.handle.0, &mut stats) })?;
         Ok(stats)
     }
 
+    /// Request a new codec by SIP re-INVITE and wait for the response.
     pub fn renegotiate(&self, codec: &str, timeout_ms: u32) -> Result<()> {
         let name = string(codec)?;
         status(unsafe { ffi::bt_call_renegotiate(self.handle.0, name.as_ptr(), timeout_ms) })
@@ -229,6 +236,7 @@ impl Call {
         status(unsafe { ffi::bt_call_drain(self.handle.0, timeout_ms) })
     }
 
+    /// Send 1–256 ASCII keypad digits as negotiated RTP telephone events.
     pub fn send_dtmf(&self, keys: &str, timeout_ms: u32) -> Result<()> {
         status(unsafe {
             ffi::bt_call_send_dtmf(
@@ -245,14 +253,17 @@ impl Call {
         Ok(check(unsafe { ffi::bt_call_read_dtmf(self.handle.0, timeout_ms) })? as u8)
     }
 
+    /// Snapshot of LAPM frame counts and compression directions.
     pub fn link_stats(&self) -> Result<LinkStats> {
         self.handle.link_stats()
     }
 
+    /// Negotiated transmit rate in bits per second.
     pub fn tx_bit_rate(&self) -> Result<u32> {
         Ok(check(unsafe { ffi::bt_tx_bit_rate(self.handle.0) })? as u32)
     }
 
+    /// Negotiated receive rate in bits per second. V.23 rates are asymmetric.
     pub fn rx_bit_rate(&self) -> Result<u32> {
         Ok(check(unsafe { ffi::bt_rx_bit_rate(self.handle.0) })? as u32)
     }

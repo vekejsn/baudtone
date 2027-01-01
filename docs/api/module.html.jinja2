@@ -1,0 +1,11 @@
+{% extends "default/module.html.jinja2" %}
+{# The binding's base classes are private. Show inherited operations on
+   each public class instead of linking to omitted base-class pages. #}
+{% macro bases(cls) %}{% endmacro %}
+{% macro inherited(cls) %}
+  {% for base, members in cls.inherited_members.items() if base[0] == module.name %}
+    {% for m in members if not m.name.startswith("_") %}
+      <dd class="classattr" id="{{ m.qualname }}">{{ member(m) }}</dd>
+    {% endfor %}
+  {% endfor %}
+{% endmacro %}

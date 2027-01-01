@@ -57,7 +57,7 @@ resumes the call and delivers buffered incoming bytes. The buffer holds
 | `--bind` | `127.0.0.1:5060` | Local SIP UDP address |
 | `--server` | Empty | SIP host or `host:port` for numeric dial strings |
 | `--auto-answer` | `0` | Rings before pickup; 0 means manual |
-| `--standard` | `v22` | [Data modem profile](modem.md#standards-and-channels) |
+| `--standard` | `v22` | Use `auto` for [V.8 and legacy detection](modem.md#v8-data-calls) or select a [fixed profile](modem.md#standards-and-channels) |
 | `--reverse` | Off | Reverse V.23 channels on both sides |
 | `--link` | `off` | `v42` or `v42bis` on compatible modems |
 | `--buffer-size` | `8192` | Modem queue bytes per direction. `2048` saves 12 KiB per modem but gives the terminal less time to drain bursts. |
@@ -68,6 +68,11 @@ resumes the call and delivers buffered incoming bytes. The buffer holds
 | `--register` | Empty | [Register a SIP address](sip.md#register-with-a-pbx) with a PBX |
 | `--keepalive` | `0` | Send OPTIONS to the registrar, e.g. every `30s`; requires `--register` |
 | `--username` | Empty | Outbound digest user; supply `BAUDTONE_SIP_PASSWORD` in the environment |
+
+`--auto-answer` controls when the terminal picks up. `--standard auto`
+controls which modem it tries after pickup. Each Hayes port handles one
+call at a time. For several calls on one SIP port, use the
+[Go listener](sip.md#listen-for-concurrent-calls-in-go).
 
 Without `--server`, dial an explicit URI: `ATDsip:1234@127.0.0.1:15080`.
 `ATDT` routes the dial string to SIP. For keypad tones during an

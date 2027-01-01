@@ -12,8 +12,11 @@ pub use sip::{Call, FaxTransport, Phone, PhoneConfig, Registration};
 
 use std::{fmt, io};
 
+/// A successful value or a binding or native modem error.
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// Native status codes. For a full PCM queue, transmit more audio before retrying.
+/// A wrong-mode error indicates incompatible framing, link or media settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     Invalid,
@@ -158,6 +161,7 @@ impl Dtmf {
         Ok(Self { handle })
     }
 
+    /// Queue ASCII keypad digits. Returns [`Error::Full`] for insufficient space.
     pub fn queue(&self, keys: &str) -> Result<()> {
         status(unsafe {
             ffi::bt_dtmf_queue(self.handle.0, keys.as_ptr().cast(), count(keys.len())?)

@@ -15,6 +15,8 @@ func (m *modem) Transmit(dst []int16) error {
 	}
 	for i := range dst {
 		switch {
+		case m.v8 != nil:
+			dst[i] = m.v8.next(m.stats.TxSamples)
 		case m.qam32 != nil:
 			dst[i] = m.qam32.Next(m.v32Bit)
 		case m.psk != nil:
@@ -39,7 +41,20 @@ func (m *modem) Receive(src []int16) error {
 	}
 	for _, x := range src {
 		m.stats.RxSamples++
+		if m.v8 != nil {
+			if err := m.receiveV8(x); err != nil {
+				m.state = Disconnected
+				m.event(TrainingFailed, err)
+				return err
+			}
+			continue
+		}
 		if m.qam32 != nil {
+			// A V.8 decision can fall inside an already transmitted block.
+			// Align the first V.32 input with its first echo reference.
+			if m.cfg.Standard == Auto && m.stats.RxSamples <= m.delay {
+				continue
+			}
 			if err := m.receiveV32(x); err != nil {
 				return err
 			}

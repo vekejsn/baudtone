@@ -54,10 +54,14 @@ build/baudtone loopback --standard v32bis --echo 0.35 --echo-delay 20ms
 | An audio callback or PCM buffers | [Go](docs/go.md), [C](docs/c.md), [C++](docs/cpp.md), [Python](docs/python.md), [Rust](docs/rust.md) | Serial bytes or unpacked bits, carrier events and statistics |
 | A WAV recording | [Encode, analyze and decode](docs/cli.md#wav-files) | A binary file or stdout |
 | A SIP URI | [Make a data call](docs/sip.md#local-data-call) | A blocking byte stream with deadlines |
+| Several callers sharing one SIP port | [Concurrent Go listener](docs/sip.md#listen-for-concurrent-calls-in-go) | One modem per call, optional [V.8 negotiation](docs/modem.md#v8-data-calls) and a configurable busy limit |
 | A serial application that issues AT commands | [Hayes modem](docs/hayes.md) | A PTY or stdin/stdout command port |
 | A TIFF document | [Fax walkthrough](docs/fax.md) · [Fax API](docs/fax-api.md) | Confirmed pages over G.711 or direct T.38 |
 | Keypad digits | [PCM tones](docs/cli.md#keypad-audio) · [RTP events](docs/sip.md#keypad-signaling) | In-band audio or RFC 4733 signaling |
 | A line quality problem | [Reproduce impairments](docs/cli.md#reproduce-a-noisy-line) · [Diagnostics](docs/modem.md#diagnostics) | Bit errors, framing errors and retransmission counters |
+
+See [API coverage by language](docs/README.md#api-coverage) for the differences
+between Go and the native bindings.
 
 ## Build
 
@@ -73,6 +77,9 @@ archive automatically with Cargo.
 | `make shared` | `build/libbaudtone.so` on Linux or `.dylib` on macOS |
 | `make static` | `build/libbaudtone.a` |
 | `make docs` | Offline manual at `build/baudtone.html` (requires Pandoc 3.14 with Lua) |
+| `make docs-tools` | Local Pandoc, Doxygen and pdoc installation on Linux x86-64 |
+| `make docs-api` | [Generated API references](docs/README.md#generate-the-api-reference) for Go, C, C++, Python and Rust at `build/docs/index.html` |
+| `make docs-all` | Manual and API references together at `build/docs/index.html`, with local links checked |
 | `make candidate` | Local Linux x86-64 bundle, Windows and macOS CLIs and checksums in `build/rc/` (run on Linux x86-64) |
 | `make clean` | Removes generated binaries, libraries, headers, Python caches and the Rust target directory |
 
@@ -84,6 +91,7 @@ for native compiler flags.
 
 | Area | Support | Details |
 |---|---|---|
+| Automatic selection | V.8 data calls and legacy fallback over 8 kHz audio | [Call negotiation](docs/modem.md#v8-data-calls) |
 | Data modems | V.21, V.23 in either direction, Bell 103, V.22, Bell 212A, V.22bis, V.32 and V.32bis up to 14400 bit/s | [Rates and frequencies](docs/modem.md#standards-and-channels) |
 | Reliable data | V.42 LAPM, optional V.42bis compression and V.32bis retraining | [Retraining](docs/modem.md#v32bis-retraining) · [Link requirements](docs/modem.md#v42-and-v42bis) |
 | Go audio codecs and simulated lines | G.711 A-law and µ-law, G.726 at 16/24/32/40 kbit/s, G.722 at 48/56/64 kbit/s | [Go packet API](docs/go.md#adpcm-packets) · [Test a codec](docs/cli.md#line-codecs) |

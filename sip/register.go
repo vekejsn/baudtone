@@ -14,6 +14,7 @@ import (
 	bt "baudtone"
 )
 
+// RegisterOptions controls the requested contact lifetime and NAT keepalives.
 type RegisterOptions struct {
 	Expiry    time.Duration // requested lifetime, default one hour
 	KeepAlive time.Duration // periodic OPTIONS; zero disables
@@ -31,7 +32,10 @@ type Registration struct {
 	err     error
 }
 
+// Done closes when the refresh loop stops. Call Close to get its final error.
 func (r *Registration) Done() <-chan struct{} { return r.done }
+
+// Close stops refreshes, unregisters the contact and reports any terminal error.
 func (r *Registration) Close() error {
 	r.cancel()
 	<-r.done

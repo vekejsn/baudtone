@@ -58,10 +58,19 @@ func (p *Phone) startTones(a *audio) (*ToneCall, error) {
 	return c, nil
 }
 
-func (c *ToneCall) Done() <-chan struct{}     { return c.a.closed }
-func (c *ToneCall) Close() error              { return c.a.Close() }
-func (c *ToneCall) AudioCodec() string        { return c.a.AudioCodec() }
+// Done closes when the media session ends.
+func (c *ToneCall) Done() <-chan struct{} { return c.a.closed }
+
+// Close stops playback and ends the call.
+func (c *ToneCall) Close() error { return c.a.Close() }
+
+// AudioCodec reports the negotiated RTP encoding name.
+func (c *ToneCall) AudioCodec() string { return c.a.AudioCodec() }
+
+// RTPStats returns audio packet statistics, excluding telephone events.
 func (c *ToneCall) RTPStats() stream.RTPStats { return c.a.RTPStats() }
+
+// Renegotiate requests a new RTP codec and waits for the SIP response.
 func (c *ToneCall) Renegotiate(ctx context.Context, codec string) error {
 	return c.a.Renegotiate(ctx, codec)
 }

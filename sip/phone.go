@@ -17,6 +17,8 @@ import (
 	"baudtone/stream"
 )
 
+// Config sets the UDP signaling address, credentials and RTP preferences.
+// The zero value binds an available port on 127.0.0.1 and offers PCMA then PCMU.
 type Config struct {
 	BindHost           string
 	BindPort           int
@@ -27,6 +29,9 @@ type Config struct {
 	AutoG711           bool          // request G.711 on incoming fax or modem tones
 }
 
+// Phone shares one UDP signaling socket across calls. To train multiple
+// callers concurrently, pass each WaitRing result to a separate goroutine
+// and call Incoming.Answer there. Close calls before closing their phone.
 type Phone struct {
 	cfg       Config
 	codecs    []media.Codec
@@ -111,6 +116,7 @@ func New(c Config) (*Phone, error) {
 	}
 }
 
+// Close unregisters any active contact, cancels setup and releases the listener.
 func (p *Phone) Close() error {
 	p.closeOnce.Do(func() {
 		p.regMu.Lock()

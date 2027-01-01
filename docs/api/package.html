@@ -1,0 +1,17 @@
+{{template "header" .Path}}
+<p>{{.Doc}}</p>
+<nav id="symbols" aria-label="Declarations">
+{{range .Entries}}<a href="#{{.Name}}">{{.Name}}</a>
+{{range .Aliases}}<a href="#{{.}}">{{.}}</a>
+{{end}}
+{{end}}</nav>
+{{range .Entries}}<section id="{{.Name}}">
+{{range .Aliases}}<span id="{{.}}"></span>{{end}}
+<h2><a href="#{{.Name}}">{{.Name}}</a></h2>
+<pre><code>{{.Code}}</code></pre>
+{{if .Doc}}<p>{{.Doc}}</p>{{end}}
+</section>
+{{end}}
+<a href="#symbols">Back to declarations</a>
+</main>
+</html>

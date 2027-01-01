@@ -116,6 +116,7 @@ go test -tags interop -count=1 ./tests -run TestADPCMSpanDSP -v
 |---|---|
 | [ADPCM codecs](../tests/adpcm_test.go) | Every encoded byte and reconstructed sample for 16384 input samples per case. Four G.726 rates in both RFC 3551 and AAL2 packing, three G.722 rates in both 8 kHz low-band and 16 kHz wideband modes. |
 | [Data modems](../tests/spandsp.py) | Six FSK channel presets at 8 kHz, bidirectional 8N1 data, V.22/V.22bis training, negotiated 1200/2400 bit/s and fallback in both roles |
+| V.8 | ANSam and CM/JM/CJ exchange with SpanDSP as caller and answerer, restricted to the V.22 family |
 | DTMF | All 16 keys with Go generating and SpanDSP detecting, then the reverse |
 | Reliable links | LAPM over V.22bis in both roles; separate V.42bis codec exchanges at 512/6 and 2048/32 dictionary profiles |
 | [G.711 fax modem path](../fax/interop_test.go) | Two distinct pages compared pixel by pixel in both directions at all eight modulation/rate combinations, MH/MR/MMR, fallback and selective ECM recovery |

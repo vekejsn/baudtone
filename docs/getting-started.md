@@ -88,6 +88,7 @@ machines, [configure reachable addresses and media ports](sip.md#configure-the-e
 
 | Goal | Start here |
 |---|---|
+| Keep the Go listener running and answer several calls | [Concurrent calls and V.8](sip.md#listen-for-concurrent-calls-in-go) |
 | Put an existing terminal program online | [Connect two serial clients](hayes.md#connect-two-local-clients) |
 | Connect an application that supplies audio | [PCM loop](go.md#exchange-bytes-over-pcm) or [bindings by language](README.md#language-guides) |
 | Send your own file through a recorded waveform | [WAV round trip](cli.md#wav-files) |

@@ -166,6 +166,8 @@ func (p *Phone) DialT38(ctx context.Context, uri string) (t38.Transport, error) 
 	return c, nil
 }
 
+// AcceptT38 waits for a call and answers a direct image/UDPTL offer.
+// Close the returned transport when the fax session ends.
 func (p *Phone) AcceptT38(ctx context.Context) (t38.Transport, error) {
 	i, err := p.WaitRing(ctx)
 	if err != nil {

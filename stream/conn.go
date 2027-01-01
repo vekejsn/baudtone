@@ -39,6 +39,8 @@ func (d *direction) notify() {
 	}
 }
 
+// Conn is a full-duplex net.Conn backed by a modem and paced audio.
+// Concurrent reads and writes are safe. SIP starts Run for you.
 type Conn struct {
 	m               bt.Modem
 	audio           bt.Audio
@@ -62,23 +64,36 @@ func New(m bt.Modem, audio bt.Audio) *Conn {
 	}
 }
 
+// LocalAddr returns the local media address when supplied by the transport.
 func (c *Conn) LocalAddr() net.Addr {
 	if a, ok := c.audio.(interface{ LocalAddr() net.Addr }); ok {
 		return a.LocalAddr()
 	}
 	return addr("local")
 }
+
+// RemoteAddr returns the peer media address when supplied by the transport.
 func (c *Conn) RemoteAddr() net.Addr {
 	if a, ok := c.audio.(interface{ RemoteAddr() net.Addr }); ok {
 		return a.RemoteAddr()
 	}
 	return addr("remote")
 }
-func (c *Conn) Stats() bt.Stats                 { return c.m.Stats() }
-func (c *Conn) Carrier() bool                   { return c.m.Carrier() }
-func (c *Conn) State() bt.State                 { return c.m.State() }
+
+// Stats returns the negotiated profile, rates and modem counters.
+func (c *Conn) Stats() bt.Stats { return c.m.Stats() }
+
+// Carrier reports whether the modem and any required data link are ready.
+func (c *Conn) Carrier() bool { return c.m.Carrier() }
+
+// State reports the current modem lifecycle state.
+func (c *Conn) State() bt.State { return c.m.State() }
+
+// SendBreak queues a serial BREAK on a framed connection without LAPM.
 func (c *Conn) SendBreak(d time.Duration) error { return c.m.SendBreak(d) }
-func (c *Conn) Done() <-chan struct{}           { return c.done }
+
+// Done closes on local shutdown, remote hangup or a terminal failure.
+func (c *Conn) Done() <-chan struct{} { return c.done }
 
 // LineRate reports the faster negotiated direction, or zero during training.
 func (c *Conn) LineRate() int {
@@ -188,6 +203,7 @@ func (c *Conn) Close() error {
 	return c.closeErr
 }
 
+// Hangup is equivalent to Close.
 func (c *Conn) Hangup() error { return c.Close() }
 
 func (c *Conn) waitForWrite(ctx context.Context) error {
@@ -309,6 +325,7 @@ func (c *Conn) Run(ctx context.Context) error {
 	return c.err
 }
 
+// WaitCarrier waits for initial connection. Canceling ctx stops only the wait.
 func (c *Conn) WaitCarrier(ctx context.Context) error {
 	select {
 	case <-ctx.Done():
@@ -324,25 +341,35 @@ func (c *Conn) WaitCarrier(ctx context.Context) error {
 		}
 	}
 }
+
+// Answer checks for the answering role and calls WaitCarrier.
 func (c *Conn) Answer(ctx context.Context) error {
 	if c.m.Config().Role != bt.Answer {
 		return bt.ErrConfig
 	}
 	return c.WaitCarrier(ctx)
 }
+
+// Originate checks for the calling role and calls WaitCarrier.
 func (c *Conn) Originate(ctx context.Context) error {
 	if c.m.Config().Role != bt.Originate {
 		return bt.ErrConfig
 	}
 	return c.WaitCarrier(ctx)
 }
+
+// SetDeadline limits pending and future reads and writes. Zero clears both deadlines.
 func (c *Conn) SetDeadline(t time.Time) error {
 	if err := c.SetReadDeadline(t); err != nil {
 		return err
 	}
 	return c.SetWriteDeadline(t)
 }
-func (c *Conn) SetReadDeadline(t time.Time) error  { return c.set(&c.r, t) }
+
+// SetReadDeadline sets or clears the deadline for reads only.
+func (c *Conn) SetReadDeadline(t time.Time) error { return c.set(&c.r, t) }
+
+// SetWriteDeadline sets or clears the deadline for writes only.
 func (c *Conn) SetWriteDeadline(t time.Time) error { return c.set(&c.w, t) }
 func (c *Conn) set(d *direction, t time.Time) error {
 	c.mu.Lock()
@@ -377,7 +404,9 @@ func (c *Conn) set(d *direction, t time.Time) error {
 }
 
 // Read returns buffered bytes before the terminal error on remote hangup.
-func (c *Conn) Read(p []byte) (int, error)  { return c.transfer(&c.r, p) }
+func (c *Conn) Read(p []byte) (int, error) { return c.transfer(&c.r, p) }
+
+// Write queues bytes, waiting for space. Use Drain before closing to flush them.
 func (c *Conn) Write(p []byte) (int, error) { return c.transfer(&c.w, p) }
 
 // tryTransfer makes one nonblocking attempt, atomic with respect to stop.

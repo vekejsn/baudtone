@@ -23,11 +23,13 @@ type Incoming struct {
 	claimed atomic.Bool
 }
 
+// Done closes when the dialog ends, including cancellation before pickup.
 func (i *Incoming) Done() <-chan struct{} { return i.dialog.Context().Done() }
 
-// Caller and Called return the original From and To URI users. They are
-// signaling metadata, not authenticated terminal identities.
+// Caller returns the From URI user, not an authenticated terminal identity.
 func (i *Incoming) Caller() string { return i.dialog.FromUser() }
+
+// Called returns the original To URI user before any routing changes.
 func (i *Incoming) Called() string { return i.dialog.ToUser() }
 
 // Recipient is the Request-URI user, which can differ from Called after routing.
@@ -57,7 +59,8 @@ func (p *Phone) WaitRing(ctx context.Context) (*Incoming, error) {
 	}
 }
 
-// Answer accepts this specific call and waits for modem carrier acquisition.
+// Answer accepts this call and waits for carrier and any required link setup.
+// The context limits setup only. Close the returned stream to hang up.
 func (i *Incoming) Answer(ctx context.Context, cfg bt.Config) (*stream.Conn, error) {
 	m, err := newModem(cfg, bt.Answer)
 	if err != nil {

@@ -1,6 +1,7 @@
 package baudtone
 
 import (
+	"slices"
 	"sync"
 	"time"
 
@@ -11,25 +12,41 @@ import (
 	"baudtone/v42"
 )
 
+// Modem is a nonblocking, sample-driven endpoint. Methods are safe for
+// concurrent use. Keep feeding both PCM directions during training and
+// while idle on a connected call. No method retains a caller's buffer.
 type Modem interface {
+	// Config returns settings with defaults applied. See Stats for negotiated rates.
 	Config() Config
+	// Start is optional. A write or PCM transfer starts an idle modem.
 	Start() error
+	// Receive decodes signed mono samples at the configured sample rate.
 	Receive([]int16) error
+	// Transmit fills the entire block, including training or idle samples.
 	Transmit([]int16) error
+	// Write queues bytes. On ErrFull, retry only the unaccepted suffix.
 	Write([]byte) (int, error)
 	// TxIdle also waits for remote acknowledgment when LAPM is enabled.
 	TxIdle() bool
+	// ReadAvailable returns (0, nil) for an empty queue on a live line.
 	ReadAvailable([]byte) (int, error)
 	// Raw mode represents a bit as one byte, either 0 or 1.
 	WriteBits([]byte) (int, error)
+	// ReadBits copies available unpacked bits. Byte mode returns ErrMode.
 	ReadBits([]byte) (int, error)
+	// SendBreak queues a serial BREAK. Raw and LAPM modes return ErrMode.
 	SendBreak(time.Duration) error
+	// ReadEvents removes up to len(dst) events, oldest first.
 	ReadEvents([]Event) int
 	State() State
+	// Carrier reports whether training and any required link setup succeeded.
 	Carrier() bool
 	Stats() Stats
+	// Hangup disconnects the modem but leaves buffered input readable.
 	Hangup() error
+	// Reset returns to idle and discards data, events and counters.
 	Reset() error
+	// Close permanently stops the modem. Reset then returns ErrClosed.
 	Close() error
 }
 
@@ -40,6 +57,7 @@ type modem struct {
 }
 
 type session struct {
+	v8                                              *v8Session
 	tx                                              fsk.Transmitter
 	rx                                              fsk.Receiver
 	psk                                             *phaseSession
@@ -69,6 +87,8 @@ type session struct {
 	answerSeen                                      bool
 }
 
+// New returns an idle modem or ErrConfig for incompatible settings.
+// Set Config.Standard to Auto for V.8, or choose a fixed profile such as V22bis.
 func New(c Config) (Modem, error) {
 	if err := c.defaults(); err != nil {
 		return nil, err
@@ -82,7 +102,6 @@ func New(c Config) (Modem, error) {
 }
 func (m *modem) reset() {
 	c := m.cfg
-	tx, rx, _ := c.Channels()
 	p := dsp.Peak(c.Carrier.ThresholdDBm0)
 	// Config is immutable. Reset the indices, keeping the two private
 	// queues even when the previous call ended with unread data.
@@ -91,17 +110,29 @@ func (m *modem) reset() {
 		in, out = make([]byte, c.BufferSize), make([]byte, c.BufferSize)
 	}
 	m.session = session{
-		txBitRate: tx.BitRate, rxChannel: rx, decoder: serial.Decoder{Config: c.Serial},
-		input: queue{data: in}, output: queue{data: out},
+		decoder: serial.Decoder{Config: c.Serial},
+		input:   queue{data: in}, output: queue{data: out},
 		qam32:     m.qam32,
 		threshold: p * p / 2, acquire: c.samples(c.Carrier.Acquire), loss: c.samples(c.Carrier.Loss),
 		timeout:  c.samples(c.Training.Timeout),
 		tonePeak: dsp.Peak(c.TxLevelDBm0),
 	}
+	m.stats.Standard = c.Standard
+	if c.Standard == Auto {
+		m.qam32 = nil
+		m.v8 = newV8(c)
+		return
+	}
 	if c.Role == Answer {
 		m.delay = c.samples(c.Training.AnswerDelay)
 		m.toneEnd = m.delay + c.samples(c.Training.AnswerTone)
 	}
+	m.initData(c)
+}
+
+func (m *modem) initData(c Config) {
+	tx, rx, _ := c.Channels()
+	m.txBitRate, m.rxChannel = tx.BitRate, rx
 	m.leadEnd = m.toneEnd + c.samples(c.Training.Lead)
 	profile, isV32 := v32Profiles[c.Standard]
 	if !isV32 && c.Role == Originate {
@@ -120,7 +151,7 @@ func (m *modem) reset() {
 			if profile.bis {
 				newPump = v32.NewBis
 			}
-			m.qam32 = newPump(c.Role == Originate, tx.BitRate, m.tonePeak, m.threshold, int64(m.delay), int64(m.toneEnd-m.delay))
+			m.qam32 = newPump(c.Role == Originate, tx.BitRate, m.tonePeak, m.threshold, int64(m.delay-m.stats.TxSamples), int64(m.toneEnd-m.delay))
 		} else {
 			m.initPhase(tx, rx)
 		}
@@ -131,7 +162,11 @@ func (m *modem) reset() {
 	m.mark = dsp.NewCorrelator(c.SampleRate, rx.Mark, c.SampleRate/100)
 	m.rx.TimingGain = c.TimingGain
 }
-func (m *modem) Config() Config { return m.cfg }
+func (m *modem) Config() Config {
+	c := m.cfg
+	c.Standards = slices.Clone(c.Standards)
+	return c
+}
 func (m *modem) Reset() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

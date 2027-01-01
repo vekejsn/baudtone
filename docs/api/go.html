@@ -1,0 +1,16 @@
+{{define "header"}}<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{.}} · BaudTone</title>
+<link rel="icon" href="../baudtone.svg">
+<link rel="stylesheet" href="../style.css">
+<main>
+<nav><a href="../index.html">BaudTone documentation</a>{{if ne . "Go packages"}} / <a href="index.html">Go packages</a>{{end}}</nav>
+<h1>{{.}}</h1>{{end}}
+{{template "header" "Go packages"}}
+<dl>
+{{range .}}<dt><a href="{{.File}}">{{.Path}}</a></dt><dd>{{.Doc}}</dd>
+{{end}}</dl>
+</main>
+</html>

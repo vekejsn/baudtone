@@ -10,6 +10,8 @@ and a source checkout. Run commands from its root unless a guide says otherwise.
 | I want to… | Read |
 |---|---|
 | Try the modem without a phone line | [First call](getting-started.md) or [CLI commands](cli.md) |
+| Accept several calls on one SIP port | [Concurrent Go listener](sip.md#listen-for-concurrent-calls-in-go) · [Route incoming offers](sip.md#choose-the-call-type) |
+| Answer callers that use different modem standards | [V.8 and legacy detection](modem.md#v8-data-calls) · [Fixed profiles](modem.md#standards-and-channels) |
 | Run a modem on a small computer | [Raspberry Pi 4 setup](raspberry-pi.md) and [CPU and memory guide](performance.md) |
 | Connect to an existing phone system | [PBX registration](sip.md#register-with-a-pbx) and [Hayes command port](hayes.md) |
 | Read the whole manual offline | Run `make docs` with Pandoc 3.14 and Lua support. Open `build/baudtone.html` in a browser and use Find to search all chapters. |
@@ -29,14 +31,27 @@ results across bindings.
 
 ### API coverage
 
+Choose the language by the operation you need. For example, all five
+interfaces can accept a modem call, but only Go exposes the ringing offer
+before pickup.
+
 | Operation | Go | C | C++14 | Python | Rust |
 |---|---|---|---|---|---|
 | PCM ↔ serial bytes | `Modem` | `bt_create` | `Modem` | `Modem` | `Modem` |
+| [Automatic selection](modem.md#v8-data-calls) | `bt.Auto`, optional `Config.Standards` | `BT_AUTO` | `BT_AUTO` | `bt.AUTO` | `Standard::Auto` |
+| [LAPM and compression](modem.md#v42-and-v42bis) | `Config.Link` | `bt_create_link`, `bt_dial_link`, `bt_accept_link` | `link` argument | `link=` | `Config.link` |
 | Raw bits and events | `WriteBits`, `ReadEvents` | `bt_write_bits`, `bt_next_event` | C API via `native_handle()` | `raw_bits=True`, `events()` | `raw_bits: true`, `next_event()` |
 | In-band DTMF | `dtmf` | `bt_dtmf_*` | `DTMF` | `DTMF` | `Dtmf` |
 | SIP data and RTP digits | `sip.Phone`, `stream.Conn` | `bt_phone_*`, `bt_call_*` | `SIP`, `Call`; C API via `native_handle()` for digits | `SIP`, `Call` | `Phone`, `Call` |
+| [PBX registration](sip.md#register-with-a-pbx) | `Phone.Register` | `bt_register` | `SIP::register_contact` | `SIP.register` | `Phone::register` |
+| [RTP statistics and codec changes](sip.md#rtp-timing-and-statistics) | `RTPStats`, `Renegotiate` | `bt_call_rtp_stats`, `bt_call_renegotiate` | `rtp_stats`, `renegotiate` | `rtp_stats`, `renegotiate` | `rtp_stats`, `renegotiate` |
 | TIFF fax | `fax` | `bt_fax_*` | `SIP` | `SIP` | `Phone` |
 | Custom fax sessions and T.38 packets | `fax.Session`, `fax.Terminal`, `t38` | File helpers only | File helpers only | File helpers only | File helpers only |
+
+Use Go for [offer routing, raw SIP audio, tone playback and CLEARMODE](sip.md#choose-the-call-type).
+The bindings expose connected modem streams and fax file transfers.
+For WAV files, serial clients and simulated lines, you can also run the
+[CLI](cli.md) without linking a library.
 
 ## Task guides
 
@@ -44,8 +59,8 @@ results across bindings.
 |---|---|
 | Recover bytes from a recording | [WAV workflow](cli.md#wav-files) |
 | Compare modems under noise, delay or drift | [Benchmark](cli.md#reproduce-a-noisy-line) · [Go line simulator](cli.md#simulation-in-go) |
-| Test G.726 or G.722 audio | [Line codecs](cli.md#line-codecs) · [Encode and decode packets in Go](go.md#adpcm-packets) |
-| Dial, answer or route a SIP call | [Two-terminal example](sip.md#local-data-call) · [Offer routing](sip.md#choose-the-call-type) |
+| Work with PCM and audio codecs | [WAV and G.711 in Go](go.md#wav-files-and-g711-samples) · [G.726 and G.722 packets](go.md#adpcm-packets) · [Line codecs](cli.md#line-codecs) |
+| Dial, answer or route a SIP call | [Two-terminal example](sip.md#local-data-call) · [Offer routing](sip.md#choose-the-call-type) · [Inspect a connected call](sip.md#inspect-a-connected-call) |
 | Connect a serial application to SIP | [PTY setup](hayes.md#connect-two-local-clients) · [AT commands](hayes.md#at-command-reference) |
 | Generate or detect keypad digits | [WAV](cli.md#keypad-audio) · [In-band and RTP signaling](sip.md#keypad-signaling) |
 | Exchange transparent 64 kbit/s data | [RFC 4040 CLEARMODE](sip.md#transparent-data-with-clearmode) |
@@ -71,12 +86,55 @@ results across bindings.
 - [SIP troubleshooting](sip.md#troubleshooting) · [Fax troubleshooting](fax.md#troubleshooting) · [Binding load failures](python.md#inspect-a-failed-transfer)
 - [Test suites and interoperability coverage](verification.md)
 
-For installed Go signatures, run:
+## Generate the API reference
+
+Run `make docs-all` and open `build/docs/index.html` directly in a browser.
+The index links the manual and all five language references. Use browser
+Find in a Go package to locate a symbol, or link directly to a declaration
+such as `go/baudtone-sip.html#Phone.WaitRing`.
+
+| Target | Inputs | Output |
+|---|---|---|
+| `make docs` | Pandoc 3.14 with Lua and the Markdown guides | Self-contained `build/baudtone.html` |
+| `make docs-api` | Go `go/doc`, Doxygen, pdoc and rustdoc | API references in `build/docs/` |
+| `make docs-all` | Both toolsets | API references and a copy of the manual in `build/docs/` |
+
+Both API targets replace `build/docs/` and check local links and assets.
+They need Go 1.23+, a C compiler with cgo enabled, Cargo with rustdoc,
+Doxygen and Python 3.10+ with pdoc. The build compiles the shared library for
+pdoc to import. Cargo builds its own static archive.
+
+On Linux x86-64, run `make docs-tools` once with `venv`, `curl`,
+`sha256sum` and `tar` available. This installs Pandoc, Doxygen and pdoc
+under `build/doc-tools/`. The documentation targets use them automatically.
+`make clean` removes them along with the generated site.
+
+On other platforms, install Pandoc 3.14 and Doxygen 1.13.2 on your path,
+then install pdoc locally:
+
+```sh
+python3 -m venv build/doc-tools
+build/doc-tools/bin/python -m pip install pdoc==16.0.0
+make docs-all
+```
+
+Edit exported Go comments, the public headers in `include/`, Python
+docstrings or Rust doc comments to update a reference. The Go index
+lists library packages for the build platform, excluding `internal`
+packages, commands and test-only directories.
+
+The [documentation workflow](../.github/workflows/docs.yml) builds and
+checks pull requests. To publish from `main`, set **Settings → Pages →
+Build and deployment → Source** to **GitHub Actions** once. A push to
+`main` or a manual run on `main` then deploys the checked site.
+
+For Go signatures without a site build, run:
 
 ```sh
 go doc . Modem
 go doc ./stream Conn
 go doc ./sip Phone
+go doc ./sip Incoming
 go doc ./fax Session
 go doc ./t38 Decoder
 ```

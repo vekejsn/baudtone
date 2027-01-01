@@ -1,0 +1,24 @@
+* { box-sizing: border-box }
+body { margin: 0; color: #233447; background: white; font: 1rem/1.6 system-ui, sans-serif }
+main { max-width: 60rem; margin: auto; padding: clamp(1rem, 5vw, 4rem); overflow-wrap: anywhere }
+h1, h2 { line-height: 1.2; color: #102539; letter-spacing: -.02em }
+h1 { font-size: clamp(1.7rem, 4vw, 2.6rem) }
+img { vertical-align: middle; margin-right: .25rem }
+h2 { font-size: 1.4rem; margin-top: 2rem }
+a { color: #006965; text-underline-offset: .17em }
+a:hover { text-decoration-thickness: 2px }
+dt, dd { border-top: 1px solid #d5e0e7; padding: 1rem 0; margin: 0 }
+dt { font-weight: 600 }
+dl { display: grid; grid-template-columns: minmax(7rem, auto) 1fr }
+dt { padding-right: 1.75rem }
+pre { overflow: auto; background: #f3f7fa; border: 1px solid #d5e0e7; border-radius: .4rem; padding: 1rem; tab-size: 4 }
+code { font: .93rem/1.5 ui-monospace, Consolas, monospace }
+p { white-space: pre-line }
+section, section > span { scroll-margin-top: 1rem }
+section > span { display: block }
+#symbols { display: flex; flex-wrap: wrap; gap: .4rem 1rem; padding: 1rem 0; border-block: 1px solid #d5e0e7 }
+@media (max-width: 42rem) {
+  dl { display: block }
+  dt { padding-bottom: .3rem }
+  dd { border: 0; padding-top: 0 }
+}

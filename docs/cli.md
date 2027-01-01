@@ -29,6 +29,8 @@ arguments. A nonzero exit status indicates an error.
 ## Check a modem pair
 
 ```sh
+build/baudtone loopback --standard auto --codec pcma --link v42bis
+build/baudtone loopback --standard auto --peer v22bis
 build/baudtone loopback --standard v22bis --link v42bis
 build/baudtone loopback --standard v22bis --peer v22
 build/baudtone loopback --standard v32 --peer v32-4800
@@ -38,12 +40,22 @@ build/baudtone loopback --standard v32bis --peer v32bis-12000
 build/baudtone loopback --standard v32bis --peer v32
 ```
 
-The first command should report `2400/2400 bps`, `4096 bits, 0 errors`
-and `V.42bis TX/RX: true/true`. The second shows fallback to
-`1200/1200 bps`. The default 256 bytes go **each way**, so the total
-is 256 × 2 × 8 bits. A payload mismatch produces a nonzero exit status.
-The last three commands negotiate 14400, 12000 and 9600 bit/s on a
-clean line. With noise, V.32bis may choose a lower rate during training.
+Compare the rate and the `V.8` flag on a clean line:
+
+| Caller and peer | Expected result |
+|---|---|
+| `auto` and `auto` | `V.8: true`, V.32bis at `14400/14400 bps` |
+| `auto` and fixed `v22bis` | `V.8: false`, legacy detection at `2400/2400 bps` |
+| `v22bis` and `v22bis` | `2400/2400 bps` |
+| `v22bis` and `v22` | `1200/1200 bps` through the V.22bis handshake |
+| `v32` and `v32-4800` | `4800/4800 bps` |
+| `v32` and `v32` with delayed echo | `9600/9600 bps` |
+| `v32bis` and `v32bis`, `v32bis-12000` or `v32` | 14400, 12000 or 9600 bit/s respectively |
+
+With `--link v42bis`, look for `V.42bis TX/RX: true/true` to confirm
+compression. The default 256 bytes go **each way**, so a clean transfer
+reports `4096 bits, 0 errors`. A payload mismatch produces a nonzero exit
+status. With noise, V.32bis may choose a lower rate during training.
 
 For a longer test, send 1 MiB in each direction on one continuous call:
 
@@ -74,7 +86,7 @@ Keep the seed fixed and vary one impairment to compare runs.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--standard` | `v21` | `v21`, `v23`, `bell103`, `v22`, `bell212a`, `v22bis`, `v32`, `v32-4800`, `v32bis` or a [capped V.32bis profile](modem.md#training-and-fallback) |
+| `--standard` | `v21` | `auto` for [V.8](modem.md#v8-data-calls), or a [fixed profile](modem.md#standards-and-channels) such as `v22bis` or `v32bis-9600` |
 | `--peer` | Caller standard | Answerer's standard |
 | `--reverse` | Off | Swap the V.23 channels on both modems |
 | `--link` | `off` | `v42` requires LAPM; `v42bis` also offers compression |
@@ -126,8 +138,9 @@ For SIP calls, see [codec negotiation](sip.md#codec-negotiation).
 
 ## WAV files
 
-V.32 and V.32bis require two live PCM channels at 8000 Hz. The WAV
-commands support the other standards; `analyze` skips these profiles.
+`encode`, `decode` and `analyze` support `v21`, `v23`, `bell103`, `v22`,
+`bell212a` and `v22bis`. V.8 (`auto`), V.32 and V.32bis require live
+two-way audio at 8000 Hz.
 
 Use fresh filenames. The CLI creates new outputs and refuses to replace
 existing files. This example records the 1200 bit/s answer channel of V.23:
@@ -195,6 +208,7 @@ wall-clock cancellation; partial results survive errors.
 Negative clock drift adds 100 ms of buffering and frequency shifting adds
 filter delay. Recreate the line with the same seed to replay a run.
 
+Create a line with `line, err := simulation.NewLine(cfg)` and check `err`.
 For manual clocks call `line.Process(a, b)` with distinct, equal-length
 PCM buffers. Before the call, each holds the named endpoint's outgoing
 audio. Afterward, `a` holds the input for A and `b` the input for B.

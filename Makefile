@@ -3,10 +3,13 @@ ifeq ($(shell uname -s),Darwin)
 LIB = build/libbaudtone.dylib
 endif
 
-.PHONY: all cli docs shared static check check-rust check-pbx interop interop-dmodem soak soak-dmodem endurance candidate clean
+.PHONY: all cli docs docs-tools docs-api docs-all shared static check check-rust check-pbx interop interop-dmodem soak soak-dmodem endurance candidate clean
 all: cli shared
 cli:
 	go build -o build/baudtone ./cmd/baudtone
+docs-tools:
+	sh docs/api/install-tools.sh
+docs docs-api docs-all: export PATH := $(CURDIR)/build/doc-tools/bin:$(PATH)
 docs:
 	mkdir -p build
 	cd docs && pandoc --from=gfm --to=html5 --file-scope --section-divs \
@@ -14,6 +17,19 @@ docs:
 		README.md getting-started.md cli.md raspberry-pi.md hayes.md sip.md \
 		modem.md go.md c.md cpp.md python.md rust.md fax.md fax-api.md \
 		performance.md verification.md -o ../build/baudtone.html
+docs-all: docs
+docs-api docs-all: shared
+	$(RM) -r build/docs
+	mkdir -p build/docs/go
+	cp docs/baudtone.svg docs/api/style.css build/docs/
+	if [ "$@" = docs-all ]; then mkdir -p build/docs/manual && cp build/baudtone.html build/docs/manual/index.html; fi
+	go run ./docs/api
+	API=c HEADER=include/baudtone.h doxygen docs/api/Doxyfile
+	API=cpp HEADER=include/baudtone.hpp doxygen docs/api/Doxyfile
+	BAUDTONE_LIB="$(CURDIR)/$(LIB)" python3 -m pdoc --no-show-source -t docs/api -o build/docs/python bindings/python/baudtone.py
+	cargo doc --locked --no-deps --manifest-path bindings/rust/Cargo.toml --target-dir build/doc-rust
+	mv build/doc-rust/doc build/docs/rust
+	python3 docs/api/check.py
 shared:
 	go build -buildmode=c-shared -o $(LIB) ./bindings/c
 static:
@@ -62,6 +78,7 @@ candidate: cli shared static
 	cd build/rc && sha256sum $(RC)-* > SHA256SUMS
 
 clean:
+	$(RM) -r build/docs build/doc-rust build/doc-tools
 	$(RM) build/baudtone build/baudtone.html build/check-c build/check-cpp
 	$(RM) build/libbaudtone.a build/libbaudtone.h build/libbaudtone.so build/libbaudtone.dylib
 	$(RM) -r bindings/python/__pycache__ tests/__pycache__ bindings/rust/target build/rc
