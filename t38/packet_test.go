@@ -5,6 +5,47 @@ import (
 	"testing"
 )
 
+// Lose the middle datagram. The third must restore the exact IFP field
+// order, including across sequence wrap and PER length boundaries.
+func FuzzRedundantIFP(f *testing.F) {
+	f.Add(uint16(65535), byte(0), []byte{0xff, 0x01})
+	f.Add(uint16(17), byte(1), bytes.Repeat([]byte{0x55}, 128))
+	f.Fuzz(func(t *testing.T, seq uint16, v byte, payload []byte) {
+		if len(payload) > 380 {
+			return
+		}
+		version := int(v % 2)
+		e := Encoder{seq: seq}
+		var d Decoder
+		var count int
+		for i := range 3 {
+			msg := AppendData(nil, version, V21, HDLCData, append([]byte{byte(i)}, payload...))
+			p, err := e.Encode(msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if i == 1 {
+				continue
+			}
+			err = d.Decode(p, func(ifp []byte, gap int) {
+				got, err := Parse(ifp, version)
+				field := got.Fields[0]
+				if err != nil || gap != 0 || got.Modem != V21 || got.Count != 1 || field.Type != HDLCData ||
+					len(field.Data) != len(payload)+1 || int(field.Data[0]) != count || !bytes.Equal(field.Data[1:], payload) {
+					t.Fatalf("field %d: gap %d, parse %v", count, gap, err)
+				}
+				count++
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if count != 3 || d.Recovered != 1 || d.Lost != 0 {
+			t.Fatal(count, d)
+		}
+	})
+}
+
 func TestUDPTL(t *testing.T) {
 	// A loss burst across the 16-bit sequence boundary, followed by
 	// a delayed duplicate and a loss longer than the redundancy history.

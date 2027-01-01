@@ -69,7 +69,7 @@ jobs:
       - name: Package the tested Linux build
         run: |
           tar -czf baudtone-linux-amd64.tar.gz --transform='s,^,baudtone-linux-amd64/,' \
-            build/baudtone build/libbaudtone.so build/libbaudtone.a \
+            LICENSE build/baudtone build/libbaudtone.so build/libbaudtone.a \
             include/baudtone.h include/baudtone.hpp bindings/python/baudtone.py \
             bindings/rust/{Cargo.toml,Cargo.lock,build.rs,src}
           sha256sum baudtone-linux-amd64.tar.gz > SHA256SUMS

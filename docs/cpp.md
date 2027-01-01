@@ -66,7 +66,7 @@ without a return path use `baudtone::Modem modem(cfg, true)` instead.
 
 ## Ownership and errors
 
-`Modem`, `SIP` and `DTMF` destroy their handles on scope exit, including
+`Modem`, `SIP`, `Call`, `Registration` and `DTMF` destroy their handles on scope exit, including
 during exception unwinding. Transfer ownership with `std::move`. Treat
 `native_handle()` as a borrowed ID valid only while its owner is alive.
 Never pass that borrowed ID to `bt_destroy`.
@@ -80,7 +80,7 @@ unwritten suffix and retry after advancing the audio clock.
 ## Call a C function through the wrapper
 
 Use the C API for operations without a C++ method, including events, raw
-bits and SIP data calls. Calls to C functions return status codes directly.
+bits. Calls to C functions return status codes directly.
 For example, to read modem diagnostics inside the `try` block above:
 
 ```cpp
@@ -90,10 +90,24 @@ if (bt_stats(answer.native_handle(), &stats) != BT_OK)
 std::cout << stats.framing_errors << " framing errors\n";
 ```
 
-For a data call, pass `phone.native_handle()` from a `baudtone::SIP`
-object to `bt_dial_link` or `bt_accept_link`. The returned **call**
-handle belongs to you. Destroy it on every exit path, before the phone
-leaves scope. See the [C call sequence](c.md#use-a-sip-byte-stream).
+## SIP data calls
+
+Keep the `SIP` object alive longer than the registration and calls.
+For example, with `ip`, `user`, `password` and `uri` supplied by the application:
+
+```cpp
+baudtone::SIP phone(baudtone::SIP::Codecs{"PCMA,PCMU", 40}, ip, 0, user, password);
+auto reg = phone.register_contact(uri, 3600, 30);
+auto cfg = bt_default_config();
+cfg.standard = BT_V32BIS;
+auto call = phone.accept(cfg, BT_V42BIS | BT_AUTO_RETRAIN, 30000);
+call.deadline(10000);
+auto stats = call.rtp_stats();
+```
+
+Use `phone.dial(destination, cfg, flags, 30000)` for outgoing calls.
+Call `drain()` after the last write. `reg.done()` reports termination;
+`reg.close()` explicitly checks for registration errors.
 For TIFF documents use the [C++ fax methods](fax-api.md#c14) directly.
 
 ## Generate and detect keypad tones

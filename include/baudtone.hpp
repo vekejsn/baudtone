@@ -14,6 +14,10 @@ protected:
         return result;
     }
     Resource() = default;
+    static const char *text(const std::string& value) {
+        if (value.find('\0') != std::string::npos) throw std::invalid_argument("embedded NUL");
+        return value.c_str();
+    }
     ~Resource() { if (handle_) bt_destroy(handle_); }
     Resource(const Resource&) = delete;
     Resource& operator=(const Resource&) = delete;
@@ -26,7 +30,23 @@ public:
     bt_handle_t native_handle() const noexcept { return handle_; }
 };
 
-class Modem : public Resource {
+class Line : public Resource {
+public:
+    uint64_t retrains() const {
+        uint64_t count;
+        check(bt_retrains(handle_, &count));
+        return count;
+    }
+    int tx_bit_rate() const { return check(bt_tx_bit_rate(handle_)); }
+    int rx_bit_rate() const { return check(bt_rx_bit_rate(handle_)); }
+    bt_link_stats_t link_stats() const {
+        bt_link_stats_t stats{};
+        check(bt_link_stats(handle_, &stats));
+        return stats;
+    }
+};
+
+class Modem : public Line {
 public:
     explicit Modem(bt_config_t config = bt_default_config(), bool simplex = false,
                    uint32_t link = BT_LINK_OFF) {
@@ -39,29 +59,71 @@ public:
     int write(const uint8_t *p, int32_t n) { return check(bt_write(handle_, p, n)); }
     int read(uint8_t *p, int32_t n) { return check(bt_read(handle_, p, n)); }
     bool carrier() const { return check(bt_carrier(handle_)) != 0; }
-    int tx_bit_rate() const { return check(bt_tx_bit_rate(handle_)); }
-    int rx_bit_rate() const { return check(bt_rx_bit_rate(handle_)); }
-    bt_link_stats_t link_stats() const {
-        bt_link_stats_t stats{};
-        check(bt_link_stats(handle_, &stats));
+    void reset() { check(bt_reset(handle_)); }
+};
+
+class Call : public Line {
+    friend class SIP;
+    Call() = default;
+public:
+    std::string audio_codec() const {
+        char name[16];
+        check(bt_call_codec(handle_, name, sizeof name));
+        return name;
+    }
+    bt_rtp_stats_t rtp_stats() const {
+        bt_rtp_stats_t stats{};
+        check(bt_call_rtp_stats(handle_, &stats));
         return stats;
     }
-    void reset() { check(bt_reset(handle_)); }
+    void renegotiate(const std::string& name, uint32_t ms = 5000) {
+        check(bt_call_renegotiate(handle_, text(name), ms));
+    }
+    int write(const uint8_t *p, int32_t n) { return check(bt_call_write(handle_, p, n)); }
+    int read(uint8_t *p, int32_t n) { return check(bt_call_read(handle_, p, n)); }
+    void deadline(uint32_t ms) { check(bt_call_deadline(handle_, ms)); }
+    void drain(uint32_t ms = 30000) { check(bt_call_drain(handle_, ms)); }
+};
+
+class Registration : public Resource {
+    friend class SIP;
+    Registration() = default;
+public:
+    bool done() const { return check(bt_registration_done(handle_)) != 0; }
+    void close() {
+        if (handle_) check(bt_destroy(std::exchange(handle_, 0)));
+    }
 };
 
 class SIP : public Resource {
 public:
-    struct Codecs { std::string names; };
+    struct Codecs { std::string names; uint32_t jitter_ms = 0; bool auto_g711 = false; };
     explicit SIP(Codecs codecs, const std::string& ip = "127.0.0.1", uint16_t port = 0,
                  const std::string& user = "", const std::string& password = "") {
-        if (codecs.names.find('\0') != std::string::npos) throw std::invalid_argument("invalid codec list");
-        check(bt_phone_create_codecs(ip.c_str(), port, user.c_str(), password.c_str(),
-                                     codecs.names.c_str(), &handle_));
+        check(bt_phone_create_media(text(ip), port, text(user), text(password),
+                                    text(codecs.names), codecs.jitter_ms, codecs.auto_g711, &handle_));
     }
     explicit SIP(const std::string& ip = "127.0.0.1", uint16_t port = 0,
                  const std::string& user = "", const std::string& password = "",
                  bool mulaw = false) {
-        check(bt_phone_create(ip.c_str(), port, user.c_str(), password.c_str(), mulaw, &handle_));
+        check(bt_phone_create(text(ip), port, text(user), text(password), mulaw, &handle_));
+    }
+    Registration register_contact(const std::string& uri, uint32_t expiry_s = 0,
+                                  uint32_t keepalive_s = 0, uint32_t ms = 10000) {
+        Registration r;
+        check(bt_register(handle_, text(uri), expiry_s, keepalive_s, ms, &r.handle_));
+        return r;
+    }
+    Call dial(const std::string& uri, bt_config_t config = bt_default_config(),
+              uint32_t link = BT_LINK_OFF, uint32_t ms = 30000) {
+        Call c;
+        check(bt_dial_link(handle_, text(uri), &config, link, ms, &c.handle_));
+        return c;
+    }
+    Call accept(bt_config_t config = bt_default_config(), uint32_t link = BT_LINK_OFF, uint32_t ms = 0) {
+        Call c;
+        check(bt_accept_link(handle_, &config, link, ms, &c.handle_));
+        return c;
     }
     void send_fax(const std::string& uri, const std::string& path, uint32_t timeout_ms = 900000) {
         check(bt_fax_send(handle_, uri.c_str(), path.c_str(), timeout_ms));

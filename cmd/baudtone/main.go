@@ -285,7 +285,7 @@ func decode(cfg bt.Config, path string, out io.Writer) (bt.Stats, error) {
 }
 
 func loop(cfg bt.Config, peer bt.Standard, imp simulation.Config, n int) error {
-	if n < 1 || n > 1<<20 {
+	if n < 1 || n > 100<<20 {
 		return bt.ErrConfig
 	}
 	cfg.Role = bt.Originate

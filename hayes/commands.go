@@ -26,35 +26,41 @@ const (
 	ring
 	noCarrier
 	badCommand
-	connect1200
+	_ // CONNECT 1200
 	noDialTone
 	busy
 	noAnswer
-	connect2400 code = 10
 )
 
-var messages = []string{"OK", "CONNECT", "RING", "NO CARRIER", "ERROR", "CONNECT 1200", "NO DIALTONE", "BUSY", "NO ANSWER", "", "CONNECT 2400"}
+var messages = [...]string{"OK", "CONNECT", "RING", "NO CARRIER", "ERROR", "", "NO DIALTONE", "BUSY", "NO ANSWER"}
+
+var connectCodes = map[int]code{
+	1200: 5, 2400: 10, 4800: 11, 9600: 12, 7200: 13, 12000: 14, 14400: 15,
+}
 
 func (m *modem) report(c code) {
 	if m.quiet {
 		return
 	}
-	if c == connect && m.extended > 0 {
-		switch m.call.Rate {
-		case 1200:
-			c = connect1200
-		case 2400:
-			c = connect2400
-		}
-	}
 	if c == busy && m.extended < 3 || c == noDialTone && m.extended != 2 && m.extended != 4 {
 		c = noCarrier
+	}
+	text := messages[c]
+	if c == connect && m.extended > 0 {
+		rate := m.call.Rate
+		if line, ok := m.call.ReadWriteCloser.(interface{ LineRate() int }); ok {
+			rate = line.LineRate()
+		}
+		if result, ok := connectCodes[rate]; ok {
+			c = result
+			text += " " + strconv.Itoa(rate)
+		}
 	}
 	if m.numeric {
 		m.write([]byte(strconv.Itoa(int(c)) + "\r"))
 		return
 	}
-	m.write([]byte("\r\n" + messages[c] + "\r\n"))
+	m.write([]byte("\r\n" + text + "\r\n"))
 }
 
 // Only terminal-to-modem traffic contributes to escape guard time. Hold at

@@ -90,3 +90,53 @@ func TestG726Payloads(t *testing.T) {
 		}
 	}
 }
+
+func FuzzAudioMapping(f *testing.F) {
+	f.Add(byte(17), byte(0), uint16(5000), byte(0xff))
+	f.Fuzz(func(t *testing.T, number, profile byte, port uint16, lower byte) {
+		names := [...]string{"G726-16", "G726-24", "G726-32", "G726-40"}
+		name := names[int(profile)%len(names)]
+		pt := 102 + number%26
+		spelling := []byte(name)
+		if lower&1 != 0 {
+			spelling[0] = 'g'
+		}
+		msg := wire.NewRequest(wire.INVITE, wire.Uri{})
+		msg.SetBody([]byte(fmt.Sprintf("v=0\r\nm=audio %d RTP/AVP 0 %d\r\na=rtpmap:%d %s/8000\r\n", max(port, 1), pt, pt, spelling)))
+		local, err := (Config{Codecs: []string{name, "PCMU"}}).audioCodecs()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ring := Incoming{phone: &Phone{codecs: local}, offered: audioSDP(msg)}
+		if ring.AudioCodec() != name || ring.audioCodecs()[0].PayloadType != pt {
+			t.Fatalf("mapping %d %s: %v", pt, name, ring.offered)
+		}
+	})
+}
+
+func BenchmarkPacketCodec(b *testing.B) {
+	for _, name := range []string{"PCMA", "G722", "G726-40"} {
+		b.Run(name, func(b *testing.B) {
+			c, err := newPacketCodec(name)
+			if err != nil {
+				b.Fatal(err)
+			}
+			var pcm [160]int16
+			var buf [160]byte
+			for i := range pcm {
+				pcm[i] = int16(i*211 - 16000)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				payload, err := c.encode(buf[:0], pcm[:])
+				if err != nil {
+					b.Fatal(err)
+				}
+				if _, err := c.decode(pcm[:0], payload); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

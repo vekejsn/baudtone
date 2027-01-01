@@ -1,3 +1,5 @@
+<img src="docs/baudtone.svg" align="right" width="96" height="96" alt="">
+
 # BaudTone
 
 BaudTone converts serial bytes or raw bits to telephone audio and
@@ -5,7 +7,7 @@ decodes the return signal. Use it with your own PCM buffers, a simulated
 telephone line or a SIP endpoint. It also sends and receives multipage
 Group 3 fax documents over G.711 and direct T.38.
 
-[Documentation](docs/README.md) · [Go](docs/go.md) · [C](docs/c.md) · [C++14](docs/cpp.md) · [Python](docs/python.md) · [Rust](docs/rust.md) · [CLI reference](docs/cli.md)
+[Documentation](docs/README.md) · [First call](docs/getting-started.md) · [CLI reference](docs/cli.md) · [Raspberry Pi](docs/raspberry-pi.md) · [CPU and memory](docs/performance.md)
 
 ## Quick start
 
@@ -70,6 +72,8 @@ archive automatically with Cargo.
 | `make cli` | `build/baudtone` |
 | `make shared` | `build/libbaudtone.so` on Linux or `.dylib` on macOS |
 | `make static` | `build/libbaudtone.a` |
+| `make docs` | Offline manual at `build/baudtone.html` (requires Pandoc 3.14 with Lua) |
+| `make candidate` | Local Linux x86-64 bundle, Windows and macOS CLIs and checksums in `build/rc/` (run on Linux x86-64) |
 | `make clean` | Removes generated binaries, libraries, headers, Python caches and the Rust target directory |
 
 The module path is `baudtone`. See [import a local checkout](docs/go.md#import-a-local-checkout)
@@ -81,9 +85,10 @@ for native compiler flags.
 | Area | Support | Details |
 |---|---|---|
 | Data modems | V.21, V.23 in either direction, Bell 103, V.22, Bell 212A, V.22bis, V.32 and V.32bis up to 14400 bit/s | [Rates and frequencies](docs/modem.md#standards-and-channels) |
-| Reliable data | V.42 LAPM, optional V.42bis compression | [Link requirements](docs/modem.md#v42-and-v42bis) |
+| Reliable data | V.42 LAPM, optional V.42bis compression and V.32bis retraining | [Retraining](docs/modem.md#v32bis-retraining) · [Link requirements](docs/modem.md#v42-and-v42bis) |
 | Go audio codecs and simulated lines | G.711 A-law and µ-law, G.726 at 16/24/32/40 kbit/s, G.722 at 48/56/64 kbit/s | [Go packet API](docs/go.md#adpcm-packets) · [Test a codec](docs/cli.md#line-codecs) |
 | SIP media | PCMA and PCMU by default, optional G.726 and G.722, RFC 4733, RFC 4040 CLEARMODE, direct T.38 | [Codec negotiation](docs/sip.md#codec-negotiation) · [Call types](docs/sip.md#choose-the-call-type) |
+| SIP endpoint | Registration and OPTIONS keepalives, audio re-INVITEs, RTP jitter buffering and clock recovery | [Register with a PBX](docs/sip.md#register-with-a-pbx) · [RTP timing](docs/sip.md#rtp-timing-and-statistics) |
 | Group 3 fax | V.27ter, V.29, V.17 up to 14400 bit/s, MH/MR/MMR and ECM | [Negotiation](docs/fax.md#fax-negotiation) |
 
 T.38 requires an initial SIP image offer. For a route that starts in
@@ -106,6 +111,17 @@ tests V.22bis, V.32 and V.32bis against the standalone C++ D-Modem peer. See
 [test prerequisites and coverage](docs/verification.md) for what each
 suite exercises.
 
-[GitHub Actions](.github/workflows/ci.yml) runs these checks on pushes
-and pull requests. [Version tags](docs/verification.md#github-actions-and-releases)
+For longer runs, `make soak` checks 1 MiB per direction and SIP call
+cleanup. `make endurance` transfers 10 MiB and 100 MiB per direction
+with forced retraining. `make check-pbx` runs real-time calls and WAV
+replay through isolated Asterisk and FreeSWITCH containers.
+
+[GitHub Actions](.github/workflows/ci.yml) runs the Go, bindings,
+SpanDSP and D-Modem checks on pushes and pull requests. Run the longer
+soak, endurance and PBX tests separately. [Version tags](docs/verification.md#github-actions-and-releases)
 publish the tested Linux x86-64 build and its SHA-256 checksum.
+
+## License
+
+BaudTone is licensed under the [GNU General Public License, version 3 only](LICENSE)
+(`GPL-3.0-only`).

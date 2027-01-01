@@ -2,13 +2,22 @@
 
 [Project overview](../README.md) / Documentation
 
-Start with the [local simulation](../README.md#quick-start) to check your
-Go installation. For a first integration, choose your language below.
-Each guide sends the same binary payload (`00 41 ff`) so you can compare
-the results across bindings. Run shell commands from the checkout unless
-a guide specifies a different directory.
+BaudTone converts bytes to telephone audio and decodes the return signal.
+[Make your first call](getting-started.md) to try a simulated line and
+exchange messages over SIP on one computer. You'll need Go 1.23 or later
+and a source checkout. Run commands from its root unless a guide says otherwise.
+
+| I want to… | Read |
+|---|---|
+| Try the modem without a phone line | [First call](getting-started.md) or [CLI commands](cli.md) |
+| Run a modem on a small computer | [Raspberry Pi 4 setup](raspberry-pi.md) and [CPU and memory guide](performance.md) |
+| Connect to an existing phone system | [PBX registration](sip.md#register-with-a-pbx) and [Hayes command port](hayes.md) |
+| Read the whole manual offline | Run `make docs` with Pandoc 3.14 and Lua support. Open `build/baudtone.html` in a browser and use Find to search all chapters. |
 
 ## Language guides
+
+Each guide sends the same binary payload (`00 41 ff`) so you can compare
+results across bindings.
 
 | Language | Setup and first program | API reference |
 |---|---|---|
@@ -25,7 +34,7 @@ a guide specifies a different directory.
 | PCM ↔ serial bytes | `Modem` | `bt_create` | `Modem` | `Modem` | `Modem` |
 | Raw bits and events | `WriteBits`, `ReadEvents` | `bt_write_bits`, `bt_next_event` | C API via `native_handle()` | `raw_bits=True`, `events()` | `raw_bits: true`, `next_event()` |
 | In-band DTMF | `dtmf` | `bt_dtmf_*` | `DTMF` | `DTMF` | `Dtmf` |
-| SIP data and RTP digits | `sip.Phone`, `stream.Conn` | `bt_phone_*`, `bt_call_*` | C API via `native_handle()` | `SIP`, `Call` | `Phone`, `Call` |
+| SIP data and RTP digits | `sip.Phone`, `stream.Conn` | `bt_phone_*`, `bt_call_*` | `SIP`, `Call`; C API via `native_handle()` for digits | `SIP`, `Call` | `Phone`, `Call` |
 | TIFF fax | `fax` | `bt_fax_*` | `SIP` | `SIP` | `Phone` |
 | Custom fax sessions and T.38 packets | `fax.Session`, `fax.Terminal`, `t38` | File helpers only | File helpers only | File helpers only | File helpers only |
 

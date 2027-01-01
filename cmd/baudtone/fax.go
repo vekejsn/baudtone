@@ -58,15 +58,15 @@ func runFax(args []string) error {
 			path = filepath.Join(path, time.Now().UTC().Format("fax-20060102-150405.000000000.tiff"))
 		}
 	}
-	phone, err := sip.open()
-	if err != nil {
-		return err
-	}
-	defer phone.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
+	phone, err := sip.open(ctx)
+	if err != nil {
+		return err
+	}
+	defer phone.Close()
 	switch {
 	case send && *relay:
 		err = cfg.SendT38(ctx, phone, uri, path)

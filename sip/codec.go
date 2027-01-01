@@ -182,6 +182,42 @@ type packetCodec struct {
 	decode func([]int16, []byte) ([]int16, error)
 }
 
+// G.711 is stateless. Share the byte-to-PCM tables and keep the encoder
+// calls direct so the compiler can inline them in the packet loops.
+func pcmDecoder(decode func(byte) int16) func([]int16, []byte) ([]int16, error) {
+	var table [256]int16
+	for i := range table {
+		table[i] = decode(byte(i))
+	}
+	return func(dst []int16, src []byte) ([]int16, error) {
+		dst = slices.Grow(dst, len(src))
+		for _, x := range src {
+			dst = append(dst, table[x])
+		}
+		return dst, nil
+	}
+}
+
+var pcma = packetCodec{
+	encode: func(dst []byte, src []int16) ([]byte, error) {
+		for _, x := range src {
+			dst = append(dst, g711.EncodeA(x))
+		}
+		return dst, nil
+	},
+	decode: pcmDecoder(g711.DecodeA),
+}
+
+var pcmu = packetCodec{
+	encode: func(dst []byte, src []int16) ([]byte, error) {
+		for _, x := range src {
+			dst = append(dst, g711.EncodeMu(x))
+		}
+		return dst, nil
+	},
+	decode: pcmDecoder(g711.DecodeMu),
+}
+
 func octetCodec(encode func(int16) byte, decode func(byte) int16) packetCodec {
 	return packetCodec{
 		encode: func(dst []byte, src []int16) ([]byte, error) {
@@ -202,9 +238,9 @@ func octetCodec(encode func(int16) byte, decode func(byte) int16) packetCodec {
 func newPacketCodec(name string) (packetCodec, error) {
 	switch name {
 	case "PCMA":
-		return octetCodec(g711.EncodeA, g711.DecodeA), nil
+		return pcma, nil
 	case "PCMU":
-		return octetCodec(g711.EncodeMu, g711.DecodeMu), nil
+		return pcmu, nil
 	case "G722":
 		// The modem interface is 8 kHz. Send an idle upper band and
 		// recover only the low band when receiving a wideband stream.

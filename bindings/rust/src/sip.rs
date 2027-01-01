@@ -26,6 +26,8 @@ pub struct PhoneConfig<'a> {
     pub username: &'a str,
     pub password: &'a str,
     pub mulaw: bool,
+    pub jitter_ms: u32,
+    pub auto_g711: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,42 +42,76 @@ pub struct Phone {
     handle: Arc<Handle>,
 }
 
+/// A refreshing contact binding. Drop unregisters; close also returns terminal errors.
+pub struct Registration {
+    handle: Handle,
+    _phone: Phone,
+}
+
+impl Registration {
+    pub fn done(&self) -> Result<bool> {
+        Ok(check(unsafe { ffi::bt_registration_done(self.handle.0) })? != 0)
+    }
+    pub fn close(mut self) -> Result<()> {
+        self.handle.close()
+    }
+}
+
 impl Phone {
     pub fn new(config: PhoneConfig<'_>) -> Result<Self> {
-        Self::open(config, None)
+        let names = if config.mulaw {
+            "PCMU,PCMA"
+        } else {
+            "PCMA,PCMU"
+        };
+        Self::with_codecs(config, names)
     }
 
     /// Use an ordered codec list such as "PCMA,PCMU,G726-40" instead of mulaw.
     pub fn with_codecs(config: PhoneConfig<'_>, codecs: &str) -> Result<Self> {
-        Self::open(config, Some(string(codecs)?))
-    }
-
-    fn open(config: PhoneConfig<'_>, codecs: Option<CString>) -> Result<Self> {
+        let names = string(codecs)?;
         let ip = string(config.bind_ip)?;
         let user = string(config.username)?;
         let password = string(config.password)?;
         let handle = Handle::create(|out| unsafe {
-            match codecs {
-                Some(names) => ffi::bt_phone_create_codecs(
-                    ip.as_ptr(),
-                    config.port,
-                    user.as_ptr(),
-                    password.as_ptr(),
-                    names.as_ptr(),
-                    out,
-                ),
-                None => ffi::bt_phone_create(
-                    ip.as_ptr(),
-                    config.port,
-                    user.as_ptr(),
-                    password.as_ptr(),
-                    config.mulaw.into(),
-                    out,
-                ),
-            }
+            ffi::bt_phone_create_media(
+                ip.as_ptr(),
+                config.port,
+                user.as_ptr(),
+                password.as_ptr(),
+                names.as_ptr(),
+                config.jitter_ms,
+                config.auto_g711.into(),
+                out,
+            )
         })?;
         Ok(Self {
             handle: Arc::new(handle),
+        })
+    }
+
+    /// Zero expiry requests one hour. Zero keepalive disables OPTIONS.
+    pub fn register(
+        &self,
+        uri: &str,
+        expiry_s: u32,
+        keepalive_s: u32,
+        timeout_ms: u32,
+    ) -> Result<Registration> {
+        let uri = string(uri)?;
+        let handle = Handle::create(|out| unsafe {
+            ffi::bt_register(
+                self.handle.0,
+                uri.as_ptr(),
+                expiry_s,
+                keepalive_s,
+                timeout_ms,
+                out,
+            )
+        })?;
+        Ok(Registration {
+            handle,
+            _phone: self.clone(),
         })
     }
 
@@ -87,7 +123,7 @@ impl Phone {
                 self.handle.0,
                 uri.as_ptr(),
                 &config.native(),
-                config.link as u32,
+                config.link_flags(),
                 timeout_ms,
                 out,
             )
@@ -104,7 +140,7 @@ impl Phone {
             ffi::bt_accept_link(
                 self.handle.0,
                 &config.native(),
-                config.link as u32,
+                config.link_flags(),
                 timeout_ms,
                 out,
             )
@@ -157,6 +193,21 @@ pub struct Call {
 }
 
 impl Call {
+    pub fn retrains(&self) -> Result<u64> {
+        self.handle.retrains()
+    }
+
+    pub fn rtp_stats(&self) -> Result<ffi::RtpStats> {
+        let mut stats = ffi::RtpStats::default();
+        status(unsafe { ffi::bt_call_rtp_stats(self.handle.0, &mut stats) })?;
+        Ok(stats)
+    }
+
+    pub fn renegotiate(&self, codec: &str, timeout_ms: u32) -> Result<()> {
+        let name = string(codec)?;
+        status(unsafe { ffi::bt_call_renegotiate(self.handle.0, name.as_ptr(), timeout_ms) })
+    }
+
     /// Negotiated RTP encoding name, independent of the modem bit rate.
     pub fn audio_codec(&self) -> Result<String> {
         let mut name = [0u8; 16];

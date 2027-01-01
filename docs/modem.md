@@ -64,6 +64,7 @@ The Go and Python examples import `baudtone` as `bt`. For Rust, see
 | Carrier threshold | `Carrier.ThresholdDBm0` | `threshold_dbm0` | `threshold_dbm0` |
 | One-way recording | `Training.BypassHandshake` | `bt_create_simplex` or `Modem(cfg, true)` | `simplex=True` |
 | LAPM with compression offer | `Link: bt.V42bis` | `bt_create_link` or `Modem(cfg, false, BT_V42BIS)` | `link=bt.V42BIS` |
+| V.32bis retraining | `Training.AutoRetrain` | OR `BT_AUTO_RETRAIN` into the link argument | `auto_retrain=True` |
 
 Go uses `time.Duration`; native time fields use milliseconds. Python
 `SIP.dial` and `SIP.accept` use `timeout_ms` for call setup. SIP chooses
@@ -80,7 +81,8 @@ the role, sets `WaitCarrier` and requires 8 kHz byte mode.
 | `Carrier.ThresholdDBm0` | −42 dBm0 | −100 to +3; zero selects the default |
 | `Carrier.Acquire`, `Carrier.Loss` | 20 ms, 60 ms | Signal qualification and loss confirmation |
 | `Training.Lead` | 100 ms | Idle mark before payload; `Immediate` suppresses it |
-| `Training.Timeout` | 0 | No training deadline; a positive duration counts received samples |
+| `Training.Timeout` | 0 | No initial deadline and 45 s per retrain; a positive duration limits each attempt in received samples |
+| `Training.AutoRetrain` | `false` | Enable [V.32bis recovery](#v32bis-retraining) |
 | `TimingGain` | 0.18 | Fraction of FSK edge error to correct, greater than 0 and at most 1 |
 
 Go rejects negative training and carrier durations or durations over one
@@ -109,9 +111,17 @@ application bytes ← RX queue ← framing/link ← Receive  ← incoming PCM
 5. After hangup, training timeout or carrier loss, use `Reset()` before
    starting another call. `Close()` ends the instance permanently.
 
-The Go modem serializes concurrent calls internally. Each instance has its
-own DSP state. Initialization and reset allocate memory; steady-state Go
-modulation and demodulation reuse it. Language wrappers may allocate buffers.
+The Go modem serializes concurrent calls internally. Each instance has
+private signal history and queues. Modems share read-only filter and
+training tables. `Reset()` discards queued data and restores the original
+rate cap. V.32 and V.32bis reuse the echo and training buffers on reset,
+clearing their histories before the next call. The optional link layer
+starts fresh. Language wrappers may allocate their own buffers.
+
+For applications that drain the modem regularly, `Config{BufferSize: 2048}`
+saves 12 KiB per modem compared with the default pair of 8192-byte queues.
+This also lowers the maximum write burst. Check the returned byte count
+and retry the unwritten suffix on `ErrFull`.
 
 ### Serial, raw and link modes
 
@@ -153,9 +163,12 @@ The [WAV commands](cli.md#wav-files) apply these settings automatically.
 8 kHz PCM in both directions. For echo cancellation, call `Transmit`
 before `Receive` with matching blocks of up to 160 samples. The answerer
 defaults to a 3.3 s answer tone with phase reversals. The modems exchange
-timing signals and take turns training. The adaptive filter learns up to
-32 ms of local echo during single talk and holds its coefficients during
-full-duplex data. Allow at least 10 seconds for setup on a local line.
+timing signals and take turns training. The echo canceller learns a 32 ms
+path during single talk. It also trains an 8 ms window around the strongest
+reflection. If the short filter predicts the echo about as well, it uses
+that filter during duplex data. It bypasses cancellation for digital
+silence or when neither filter improves the signal. Retraining repeats
+the comparison. Allow at least 10 seconds for setup on a local line.
 
 With a V.32 peer, the modems select trellis-coded 9600 bit/s if
 both offer it, otherwise 4800 bit/s when available. Choose `v32-4800`
@@ -173,8 +186,29 @@ or `Standard::V32bisAt7200` in Rust. `v32bis-9600` offers 7200 as a
 fallback, whereas `v32` only offers 9600 and 4800.
 
 Both standards require the live handshake and reject `Immediate` and
-`BypassHandshake`. Rates are fixed once connected. Mid-call rate
-renegotiation, retraining and uncoded V.32 at 9600 bit/s are unsupported.
+`BypassHandshake`. V.32 at 9600 bit/s requires trellis coding.
+
+### V.32bis retraining
+
+Set `cfg.Training.AutoRetrain = true` in Go or use
+`--standard v32bis --retrain --link v42bis` in Hayes mode on both ends. By default the rate
+stays fixed after setup. Only V.32bis profiles accept `AutoRetrain`, and
+it stays inactive if the peer negotiates plain V.32.
+
+In Rust use `Config { auto_retrain: true, ..cfg }`. For PCM modems and
+SIP calls, read `retrains()` in Rust or C++, `.retrains` in Python or
+`bt_retrains(handle, &count)` with a `uint64_t` in C.
+
+Sustained poor reception starts an AA/AC exchange. The requesting modem
+lowers its rate cap by one step, down to 4800 bit/s. Both ends train again
+and may select a still lower rate. `Stats().Retrains` counts attempts.
+Keep pumping PCM while `Carrier()` is false and the reported rates are zero.
+Recovery uses a fresh `Training.Timeout` per attempt (45 seconds if unset).
+Silence still triggers normal carrier loss.
+
+LAPM keeps its outstanding frames and replays unacknowledged data after
+training. V.42bis keeps its compression dictionaries. Without LAPM, noise
+and interrupted frames can corrupt or lose data, even if carrier returns.
 
 ## V.42 and V.42bis
 
@@ -204,7 +238,9 @@ outside this profile.
 
 [V.42bis](../v42bis/) supports 512–2048 codewords and strings of 6–32
 bytes. Each direction can switch between compressed and transparent
-encoding. Negotiated compression doesn't guarantee smaller payloads.
+encoding. Each enabled direction allocates its dictionary at link
+establishment, using 4 KiB for 512 codes or 16 KiB for 2048 codes.
+Negotiated compression doesn't guarantee smaller payloads.
 
 ## Diagnostics
 

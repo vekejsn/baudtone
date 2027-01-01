@@ -67,6 +67,22 @@ pub struct Event {
     pub error: i32,
 }
 
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy)]
+pub struct RtpStats {
+    pub received: u64,
+    pub sent: u64,
+    pub reordered: u64,
+    pub late: u64,
+    pub duplicates: u64,
+    pub dropped: u64,
+    pub missing_samples: u64,
+    pub jitter_ns: u64,
+    pub codec_changes: u64,
+    pub switch_failures: u64,
+    pub clock_drift_ppm: f64,
+}
+
 extern "C" {
     pub fn bt_abi_version() -> u32;
     pub fn bt_create_link(config: *const Config, link: u32, out: *mut u64) -> i32;
@@ -88,6 +104,7 @@ extern "C" {
     pub fn bt_send_break(h: u64, ms: u32) -> i32;
     pub fn bt_stats(h: u64, out: *mut Stats) -> i32;
     pub fn bt_link_stats(h: u64, out: *mut LinkStats) -> i32;
+    pub fn bt_retrains(h: u64, out: *mut u64) -> i32;
     pub fn bt_next_event(h: u64, out: *mut Event) -> i32;
 
     pub fn bt_dtmf_create(rate: u32, tone: u32, gap: u32, level: f64, out: *mut u64) -> i32;
@@ -101,23 +118,28 @@ extern "C" {
         capacity: i32,
     ) -> i32;
 
-    pub fn bt_phone_create(
-        ip: *const c_char,
-        port: u16,
-        user: *const c_char,
-        password: *const c_char,
-        mulaw: u32,
-        out: *mut u64,
-    ) -> i32;
-    pub fn bt_phone_create_codecs(
+    pub fn bt_phone_create_media(
         ip: *const c_char,
         port: u16,
         user: *const c_char,
         password: *const c_char,
         codecs: *const c_char,
+        jitter_ms: u32,
+        auto_g711: u32,
         out: *mut u64,
     ) -> i32;
     pub fn bt_call_codec(h: u64, dst: *mut c_char, capacity: i32) -> i32;
+    pub fn bt_register(
+        h: u64,
+        uri: *const c_char,
+        expiry_s: u32,
+        keepalive_s: u32,
+        ms: u32,
+        out: *mut u64,
+    ) -> i32;
+    pub fn bt_registration_done(h: u64) -> i32;
+    pub fn bt_call_rtp_stats(h: u64, out: *mut RtpStats) -> i32;
+    pub fn bt_call_renegotiate(h: u64, codec: *const c_char, ms: u32) -> i32;
     pub fn bt_dial_link(
         h: u64,
         uri: *const c_char,

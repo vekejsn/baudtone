@@ -4,7 +4,16 @@ import (
 	"context"
 
 	bt "baudtone"
+	"baudtone/stream"
 )
+
+// AudioCall is the extended interface implemented by DialAudio and AcceptAudio.
+type AudioCall interface {
+	bt.Audio
+	AudioCodec() string
+	RTPStats() stream.RTPStats
+	Renegotiate(context.Context, string) error
+}
 
 // DialAudio opens 8 kHz PCM over negotiated RTP without a modem or tone pump.
 // Write 160 samples per call and use a single reader and a single writer.
@@ -34,7 +43,7 @@ func (i *Incoming) AnswerAudio(ctx context.Context) (bt.Audio, error) {
 }
 
 func (p *Phone) startAudio(a *audio) (bt.Audio, error) {
-	if err := a.open(); err != nil {
+	if err := a.open(p); err != nil {
 		a.Close()
 		return nil, err
 	}

@@ -85,8 +85,8 @@ type Link struct {
 	replaying                    bool
 	head                         int
 	slots                        [window]slot
-	encoder                      *v42bis.Encoder
-	decoder                      *v42bis.Decoder
+	encoder                      v42bis.Encoder
+	decoder                      v42bis.Decoder
 	raw                          [256]byte
 	encoded                      [2*256 + 32]byte
 	pending                      []byte
@@ -100,10 +100,6 @@ func New(caller, compression bool) *Link {
 	if caller {
 		l.cmd = 3
 	}
-	if compression {
-		l.encoder = new(v42bis.Encoder)
-		l.decoder = new(v42bis.Decoder)
-	}
 	return l
 }
 
@@ -111,6 +107,19 @@ func New(caller, compression bool) *Link {
 func (l *Link) Start(rate int) {
 	l.rate = rate
 	l.deadline = uint64(rate * 3 / 4)
+}
+
+// Resume discards partial HDLC frames after physical retraining. Keep the
+// LAPM windows and compression dictionaries; replay unacknowledged frames
+// from their original compressed payloads.
+func (l *Link) Resume(rate int) {
+	l.rate = rate
+	l.tx = transmitter{}
+	l.rx = hdlc.Receiver{}
+	l.poll, l.rejected, l.reject = false, false, false
+	l.ack = true
+	l.resend, l.replaying = l.va, l.va != l.vs
+	l.arm()
 }
 
 func (l *Link) Stats() Stats    { return l.stats }

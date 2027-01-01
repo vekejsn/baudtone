@@ -158,6 +158,13 @@ the remaining suffix. `bt_read` returns zero for an empty queue.
    and phone. A zero timeout means wait indefinitely; a zero call deadline
    clears the deadline.
 
+To register, call `bt_register(phone, uri, 3600, 30, 10000, &reg)` with
+expiry and keepalive in seconds and setup timeout in milliseconds.
+`bt_registration_done(reg)` returns 0 while running or 1 on termination.
+Check the result of `bt_destroy(reg)` for maintenance or removal errors.
+Keep the phone alive until registration and call handles are destroyed.
+See [media options and statistics](sip.md#rtp-timing-and-statistics).
+
 For RTP digits use `bt_call_send_dtmf` and `bt_call_read_dtmf` (one
 ASCII value). For PCM detection, give `bt_dtmf_detect` at least
 `1 + sample_count / 160` bytes of output space. It returns the digit count

@@ -119,11 +119,20 @@ with bt.SIP(port=15060) as phone:
                 raise
 ```
 
+Calls and registrations keep their `SIP` phone alive until they close.
+If you close the phone explicitly or leave its `with` block, its calls and
+registration end too.
+
 `SIP.dial` defaults to 30 seconds; `SIP.accept` defaults to an indefinite
 wait. `Call.read` **blocks** and may return fewer bytes than requested.
 `deadline(ms)` sets a single deadline relative to now for subsequent
 reads and writes. Reset it for a new operation or clear it with `0`.
 `drain(ms)` has its own timeout. See [SIP delivery](sip.md#deadlines-and-delivery).
+
+For a PBX, nest `with phone.register(uri, expiry_s=3600, keepalive_s=30) as reg:`
+inside the phone context. Check `reg.done` for early termination. Exiting
+the context removes the contact and reports any registration error.
+See [media options and statistics](sip.md#rtp-timing-and-statistics).
 
 ## DTMF and fax
 

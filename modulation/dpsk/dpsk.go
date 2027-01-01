@@ -4,6 +4,7 @@ package dpsk
 
 import (
 	"math"
+	"sync"
 
 	"baudtone/dsp"
 	"baudtone/modulation/qam"
@@ -50,7 +51,7 @@ var rotation = [4]complex128{1i, 1, -1, -1i}
 
 type Transmitter struct {
 	symbols             [span]complex128
-	pulse               [256][span]float64
+	pulse               *[256][span]float64
 	carrier, step, peak float64
 	rate, clock         int
 	phase               complex128
@@ -58,14 +59,20 @@ type Transmitter struct {
 	s1                  byte
 }
 
-func NewTransmitter(rate, hz int, db float64) *Transmitter {
-	t := &Transmitter{rate: rate, clock: rate, step: 2 * math.Pi * float64(hz) / float64(rate), peak: dsp.Peak(db), phase: 1}
-	for p := range t.pulse {
-		for i := range t.symbols {
-			t.pulse[p][i] = dsp.RootRaisedCosine(float64(i-span/2)+float64(p)/256, rolloff)
+// Pulse phases are expressed in symbol intervals, independent of PCM rate.
+var transmitPulse = sync.OnceValue(func() *[256][span]float64 {
+	var pulse [256][span]float64
+	for p := range pulse {
+		for i := range pulse[p] {
+			pulse[p][i] = dsp.RootRaisedCosine(float64(i-span/2)+float64(p)/256, rolloff)
 		}
 	}
-	return t
+	return &pulse
+})
+
+func NewTransmitter(rate, hz int, db float64) *Transmitter {
+	return &Transmitter{rate: rate, clock: rate, step: 2 * math.Pi * float64(hz) / float64(rate),
+		peak: dsp.Peak(db), phase: 1, pulse: transmitPulse()}
 }
 
 // Next emits one real passband sample. During U1 the wire dibit is always 11.
@@ -130,7 +137,7 @@ type Receiver struct {
 	step, carrier, interval, until, gain float64
 	history                              []complex128
 	pos                                  int
-	taps                                 [32][]float64
+	taps                                 *[32][]float64
 	half                                 bool
 	prev, mid                            complex128
 	avg                                  float64
@@ -142,21 +149,36 @@ type Receiver struct {
 	Wire byte
 }
 
-func NewReceiver(rate, hz int, gain float64) *Receiver {
+// Share the read-only filter bank for telephone audio. Other PCM rates
+// get a private bank so arbitrary rates don't grow a permanent cache.
+var taps8k = sync.OnceValue(func() *[32][]float64 { return receiveTaps(8000) })
+
+func receiveTaps(rate int) *[32][]float64 {
 	period := float64(rate) / Baud
 	n := int(math.Ceil(span*period)) + 1
-	r := &Receiver{step: 2 * math.Pi * float64(hz) / float64(rate), interval: period / 2,
-		gain: gain, history: make([]complex128, n)}
+	var taps [32][]float64
+	bank := make([]float64, len(taps)*n)
 	// Matched filter at fractional sample delays. Only evaluate the filter
 	// twice a symbol, rather than at the (potentially very high) PCM rate.
-	for j := range r.taps {
-		r.taps[j] = make([]float64, n)
-		for i := range r.taps[j] {
+	for j := range taps {
+		taps[j] = bank[j*n : (j+1)*n]
+		for i := range taps[j] {
 			t := (float64(i)-float64(j)/32)/period - span/2
-			r.taps[j][i] = 2 * dsp.RootRaisedCosine(t, rolloff) / period
+			taps[j][i] = 2 * dsp.RootRaisedCosine(t, rolloff) / period
 		}
 	}
-	return r
+	return &taps
+}
+
+func NewReceiver(rate, hz int, gain float64) *Receiver {
+	var taps *[32][]float64
+	if rate == 8000 {
+		taps = taps8k()
+	} else {
+		taps = receiveTaps(rate)
+	}
+	return &Receiver{step: 2 * math.Pi * float64(hz) / float64(rate), interval: float64(rate) / Baud / 2,
+		gain: gain, taps: taps, history: make([]complex128, len(taps[0]))}
 }
 
 func norm(z complex128) float64    { return real(z)*real(z) + imag(z)*imag(z) }

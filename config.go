@@ -98,6 +98,9 @@ type CarrierConfig struct {
 }
 
 type TrainingConfig struct {
+	// AutoRetrain enables V.32bis retraining on sustained poor reception
+	// or a peer's retrain request. Use LAPM for recovery of in-flight data.
+	AutoRetrain bool
 	// With WaitCarrier, queued data waits for carrier detection in addition to Lead.
 	WaitCarrier   bool
 	Lead, Timeout time.Duration
@@ -203,6 +206,9 @@ func (c *Config) defaults() error {
 		c.SampleRate = 8000
 	}
 	_, isV32 := v32Profiles[c.Standard]
+	if c.Training.AutoRetrain && !v32Profiles[c.Standard].bis {
+		return ErrConfig
+	}
 	if isV32 {
 		if c.SampleRate != 8000 || c.Training.Immediate || c.Training.BypassHandshake {
 			return ErrConfig

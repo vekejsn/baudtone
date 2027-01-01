@@ -60,12 +60,23 @@ resumes the call and delivers buffered incoming bytes. The buffer holds
 | `--standard` | `v22` | [Data modem profile](modem.md#standards-and-channels) |
 | `--reverse` | Off | Reverse V.23 channels on both sides |
 | `--link` | `off` | `v42` or `v42bis` on compatible modems |
+| `--buffer-size` | `8192` | Modem queue bytes per direction. `2048` saves 12 KiB per modem but gives the terminal less time to drain bursts. |
+| `--retrain` | Off | [Retrain V.32bis](modem.md#v32bis-retraining) on a degraded line; enable on both ends |
 | `--codec` | `pcma,pcmu` | Ordered [SIP audio codecs](sip.md#codec-negotiation), e.g. `pcma,pcmu,g726-40`. A single name pins the codec. |
+| `--auto-g711` | Off | Request an allowed G.711 codec on incoming modem or fax tones |
+| `--jitter-buffer` | `0` | [RTP playout delay](sip.md#rtp-timing-and-statistics), e.g. `40ms`, up to `200ms` |
+| `--register` | Empty | [Register a SIP address](sip.md#register-with-a-pbx) with a PBX |
+| `--keepalive` | `0` | Send OPTIONS to the registrar, e.g. every `30s`; requires `--register` |
 | `--username` | Empty | Outbound digest user; supply `BAUDTONE_SIP_PASSWORD` in the environment |
 
 Without `--server`, dial an explicit URI: `ATDsip:1234@127.0.0.1:15080`.
 `ATDT` routes the dial string to SIP. For keypad tones during an
 established call, use the [DTMF APIs](sip.md#keypad-signaling).
+
+With `--register`, the initial registration must succeed before the port
+opens. If a refresh or keepalive fails, the modem keeps the port and
+active calls open and retries registration after 1, 2, 4, 8, 16, then
+30 seconds between attempts. Failures and recovery are logged to stderr.
 
 ## AT command reference
 
@@ -101,13 +112,18 @@ mode the corresponding result appears between CRLF pairs.
 
 | Number | Result | Number | Result |
 |---:|---|---:|---|
-| 0 | `OK` | 5 | `CONNECT 1200` |
-| 1 | `CONNECT` | 6 | `NO DIALTONE` |
-| 2 | `RING` | 7 | `BUSY` |
-| 3 | `NO CARRIER` | 8 | `NO ANSWER` |
-| 4 | `ERROR` | 10 | `CONNECT 2400` |
+| 0 | `OK` | 8 | `NO ANSWER` |
+| 1 | `CONNECT` | 10 | `CONNECT 2400` |
+| 2 | `RING` | 11 | `CONNECT 4800` |
+| 3 | `NO CARRIER` | 12 | `CONNECT 9600` |
+| 4 | `ERROR` | 13 | `CONNECT 7200` |
+| 5 | `CONNECT 1200` | 14 | `CONNECT 12000` |
+| 6 | `NO DIALTONE` | 15 | `CONNECT 14400` |
+| 7 | `BUSY` | | |
 
-`X0` suppresses the rate. `X2` and `X4` distinguish `NO DIALTONE` from
+`X0` suppresses the rate. With `X1`–`X4`, `ATO` reports the current rate
+after a retrain. At 300 bit/s the result is always `CONNECT`.
+`X2` and `X4` distinguish `NO DIALTONE` from
 `NO CARRIER`; `X3` and `X4` distinguish `BUSY`. Hardware control lines,
 physical pulse dialing and fax class commands aren't part of this subset.
 

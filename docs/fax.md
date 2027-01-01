@@ -142,6 +142,9 @@ for the installed build.
 | `--bind IP:port` | Send `127.0.0.1:0`, receive `127.0.0.1:5060` | Local SIP address; `0` chooses an available port |
 | `--timeout DURATION` | `15m` | Positive duration including waiting for the call, setup and transfer |
 | `--username USER` | Empty | Outgoing digest user; set `BAUDTONE_SIP_PASSWORD` for the password |
+| `--register URI` | Empty | [Register with a PBX](sip.md#register-with-a-pbx) before sending or receiving |
+| `--keepalive` | `0` | OPTIONS interval, e.g. `30s`; requires `--register` |
+| `--jitter-buffer` | `0` | [RTP playout delay](sip.md#rtp-timing-and-statistics) up to `200ms` for G.711; doesn't affect T.38 |
 | `--codec` | `pcma,pcmu` | G.711 preference order. Use `pcma` or `pcmu` alone to require A-law or µ-law. |
 | `--t38` | Off | Start directly in T.38 mode |
 | `--max-rate BPS` | `0` (automatic) | Both roles: `2400`, `4800`, `9600`, `14400`. Send also accepts `7200`, `12000` |

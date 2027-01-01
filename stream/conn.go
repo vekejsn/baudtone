@@ -80,6 +80,12 @@ func (c *Conn) State() bt.State                 { return c.m.State() }
 func (c *Conn) SendBreak(d time.Duration) error { return c.m.SendBreak(d) }
 func (c *Conn) Done() <-chan struct{}           { return c.done }
 
+// LineRate reports the faster negotiated direction, or zero during training.
+func (c *Conn) LineRate() int {
+	s := c.Stats()
+	return max(s.TxBitRate, s.RxBitRate)
+}
+
 // AudioCodec returns the negotiated RTP encoding name, or an empty string
 // if the audio provider doesn't report a codec.
 func (c *Conn) AudioCodec() string {
@@ -87,6 +93,33 @@ func (c *Conn) AudioCodec() string {
 		return a.AudioCodec()
 	}
 	return ""
+}
+
+// RTPStats describes the audio payload stream, excluding telephone events.
+type RTPStats struct {
+	Received, Sent, Reordered, Late, Duplicates, Dropped uint64
+	MissingSamples                                       uint64
+	Jitter                                               time.Duration
+	ClockDriftPPM                                        float64
+	CodecChanges, SwitchFailures                         uint64
+}
+
+// RTPStats returns zero counters for non-RTP transports.
+func (c *Conn) RTPStats() RTPStats {
+	if a, ok := c.audio.(interface{ RTPStats() RTPStats }); ok {
+		return a.RTPStats()
+	}
+	return RTPStats{}
+}
+
+// Renegotiate requests a new RTP codec from a supporting transport.
+func (c *Conn) Renegotiate(ctx context.Context, codec string) error {
+	if a, ok := c.audio.(interface {
+		Renegotiate(context.Context, string) error
+	}); ok {
+		return a.Renegotiate(ctx, codec)
+	}
+	return bt.ErrMode
 }
 
 // SendDTMF sends telephone events via a supporting audio transport. It

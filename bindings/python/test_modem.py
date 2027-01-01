@@ -1,3 +1,4 @@
+import gc
 import socket
 import tempfile
 import unittest
@@ -27,6 +28,52 @@ def local_call(standard, timeout_ms, *, mulaw=False, link=bt.LINK_OFF, codecs=No
 
 
 class ModemTest(unittest.TestCase):
+    def test_call_keeps_phone_alive(self):
+        port = local_port()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            incoming = pool.submit(bt.SIP(port=port).accept, bt.V21, 5000)
+            with bt.SIP().dial(f"sip:test@127.0.0.1:{port}", bt.V21, 5000) as a, incoming.result() as b:
+                gc.collect()
+                b.deadline(2000)
+                self.assertEqual(a.write(b"x"), 1)
+                self.assertEqual(b.read(1), b"x")
+        # Closed call objects should not keep the listening port bound.
+        with bt.SIP(port=port):
+            pass
+
+    def test_registration_lifetime(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as registrar, \
+                bt.SIP(username="modem") as phone, ThreadPoolExecutor(max_workers=1) as pool:
+            registrar.bind(("127.0.0.1", 0))
+            registrar.settimeout(4)
+
+            def serve():
+                for expiry in ("60", "0"):
+                    msg, addr = registrar.recvfrom(4096)
+                    lines = msg.decode().split("\r\n")
+                    self.assertTrue(lines[0].startswith("REGISTER "))
+                    self.assertIn("Expires: " + expiry, lines)
+                    headers = [x for x in lines if x.startswith(("Via:", "From:", "To:", "Call-ID:", "CSeq:", "Contact:"))]
+                    response = "\r\n".join(["SIP/2.0 200 OK", *headers, "Content-Length: 0", "", ""])
+                    registrar.sendto(response.encode(), addr)
+
+            served = pool.submit(serve)
+            uri = f"sip:modem@127.0.0.1:{registrar.getsockname()[1]}"
+            with phone.register(uri, expiry_s=60, timeout_ms=2000) as reg:
+                self.assertFalse(reg.done)
+            served.result()
+
+    def test_media_options(self):
+        with bt.Modem(bt.V32BIS, auto_retrain=True) as modem:
+            self.assertEqual(modem.retrains, 0)
+        with self.assertRaises(OSError):
+            bt.Modem(bt.V21, auto_retrain=True)
+        with self.assertRaises(OSError):
+            bt.SIP(jitter_ms=201)
+        with bt.SIP(jitter_ms=60, auto_g711=True) as phone:
+            with self.assertRaises(ValueError):
+                phone.register("sip:modem@localhost\0invalid")
+
     def test_incompatible_codecs(self):
         port = local_port()
         with bt.SIP(port=port, codecs=["pcma"]) as server, bt.SIP(codecs=["pcmu"]) as client, \
@@ -75,6 +122,11 @@ class ModemTest(unittest.TestCase):
             self.assertTrue(a.link_stats.tx_compression and b.link_stats.rx_compression)
             self.assertLess(a.link_stats.tx_octets, len(data))
             self.assertEqual(b.read(len(data)), data)
+            self.assertGreater(a.rtp_stats.sent, 0)
+            self.assertGreater(b.rtp_stats.received, 0)
+            a.renegotiate("PCMA")
+            self.assertEqual((a.audio_codec, b.audio_codec), ("PCMA", "PCMA"))
+            self.assertEqual(a.rtp_stats.codec_changes, 1)
 
     def test_phase_simplex(self):
         for standard in (bt.V22, bt.BELL212A, bt.V22BIS):

@@ -75,13 +75,24 @@ func newPath(c Config, seed int64) (path, error) {
 		return path{}, err
 	}
 	r := float64(c.SampleRate)
-	p := path{c: c, transcode: transcode, rng: rand.New(rand.NewSource(seed)), gain: math.Pow(10, -c.AttenuationDB/20),
-		offset: c.Delay.Seconds() * r, echo: make([]float64, 1+int(c.EchoDelay.Seconds()*r)),
-		alpha: math.Exp(-2 * math.Pi * 300 / r), beta: 1 - math.Exp(-2*math.Pi*3400/r)}
+	p := path{c: c, transcode: transcode, gain: math.Pow(10, -c.AttenuationDB/20),
+		offset: c.Delay.Seconds() * r,
+		alpha:  math.Exp(-2 * math.Pi * 300 / r), beta: 1 - math.Exp(-2*math.Pi*3400/r)}
+	if c.SNR != 0 || c.PacketLoss != 0 || c.Jitter != 0 {
+		p.rng = rand.New(rand.NewSource(seed))
+	}
+	if c.EchoGain != 0 {
+		p.echo = make([]float64, 1+int(c.EchoDelay.Seconds()*r))
+	}
 	if c.ClockDriftPPM < 0 {
 		p.offset += r * 0.1
 	} // causal lookahead for a faster receiver
-	p.delay = make([]float64, int(p.offset)+2+c.SampleRate)
+	// Only drifting clocks need an extra second of elastic storage.
+	if c.ClockDriftPPM != 0 {
+		p.delay = make([]float64, int(p.offset)+2+c.SampleRate)
+	} else if p.offset > 0 {
+		p.delay = make([]float64, int(p.offset)+2)
+	}
 	if c.SNR != 0 {
 		p.noise = math.Pow(10, -c.SNR/20)
 	}
@@ -129,18 +140,21 @@ func (p *path) next(x, local float64) int16 {
 	if p.transcode != nil {
 		x = float64(p.transcode(dsp.Clip(x)))
 	}
-	n := int64(len(p.delay))
-	p.delay[p.tick%n] = x
-	d := int64(p.offset)
-	i := (p.tick + n - d) % n
-	x = p.delay[i] + (p.offset-float64(d))*(p.delay[(i+n-1)%n]-p.delay[i])
-	// Bound the elastic buffer. On long calls slip one sample at a limit.
-	p.offset += c.ClockDriftPPM * 1e-6
-	if p.offset < 0 {
-		p.offset++
-	}
-	if p.offset > float64(n-2) {
-		p.offset--
+	if n := int64(len(p.delay)); n > 0 {
+		p.delay[p.tick%n] = x
+		d := int64(p.offset)
+		i := (p.tick + n - d) % n
+		x = p.delay[i] + (p.offset-float64(d))*(p.delay[(i+n-1)%n]-p.delay[i])
+		if c.ClockDriftPPM != 0 {
+			// Bound the elastic buffer. On long calls slip one sample at a limit.
+			p.offset += c.ClockDriftPPM * 1e-6
+			if p.offset < 0 {
+				p.offset++
+			}
+			if p.offset > float64(n-2) {
+				p.offset--
+			}
+		}
 	}
 	if c.EchoGain != 0 {
 		p.echo[p.echoPos] = local

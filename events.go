@@ -49,6 +49,7 @@ type Stats struct {
 	CarrierFrequency, SignalLevelDBm0, TimingError                float64
 	// Actual rates after carrier acquisition, including V.22bis fallback.
 	TxBitRate, RxBitRate int
+	Retrains             uint64
 	// V.22bis, V.32 and V.32bis equalizer and decision-directed carrier diagnostics.
 	FrequencyOffset, SNR float64
 	Constellation        complex128

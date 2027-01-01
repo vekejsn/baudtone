@@ -113,14 +113,14 @@ const syncSymbols = 64
 type Receiver struct {
 	bits, index int
 	best        float64
-	rx          burst.Matched
+	rx          burst.LongMatched
 	s           scrambler
 }
 
 // NewReceiver searches for the scrambled reversals at 2400 or 4800 bps.
 func NewReceiver(rate int) Receiver {
 	bits, baud := params(rate)
-	return Receiver{bits: bits, rx: burst.NewMatched(baud, 1800, .5), s: dataSeed}
+	return Receiver{bits: bits, rx: burst.NewLongMatched(baud, 1800, .5), s: dataSeed}
 }
 
 func dot(a, b complex128) float64 {
@@ -163,7 +163,8 @@ func (r *Receiver) Push(x int16, put func(byte)) {
 		return
 	}
 	prev := r.rx.Prev
-	d := r.rx.Symbol() * cmplx.Conj(prev)
+	_, y := r.rx.Symbol()
+	d := y * cmplx.Conj(prev)
 	r.index++
 	if r.index <= training {
 		return

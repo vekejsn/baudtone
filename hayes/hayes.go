@@ -16,6 +16,7 @@ var (
 )
 
 // Call is an established binary data stream. Close must interrupt I/O.
+// Streams that retrain can implement LineRate() int to override Rate on CONNECT.
 type Call struct {
 	io.ReadWriteCloser
 	Rate int

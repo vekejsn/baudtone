@@ -190,8 +190,7 @@ func (r *Receiver) Push(x int16, put func(byte)) {
 	if r.rx.Wait > 0 {
 		return
 	}
-	mid := r.rx.At(r.rx.Period/2 - r.rx.Wait)
-	y := r.rx.Symbol()
+	mid, y := r.rx.Symbol()
 	z := r.eq.Filter(mid/r.gain, y/r.gain)
 	i := r.index - 2
 	r.index++

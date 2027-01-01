@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"math/rand"
 	"os"
 	"os/exec"
 	"strings"
@@ -47,7 +48,7 @@ func TestDModem(t *testing.T) {
 		}
 		for role, peer := range []string{"answer", "dial"} {
 			t.Run(name+"/peer-"+peer, func(t *testing.T) {
-				call(t, bt.Config{Standard: tc.standard, Role: bt.Role(role)}, peer, tc.mode, tc.rate, tc.echo)
+				call(t, bt.Config{Standard: tc.standard, Role: bt.Role(role)}, peer, tc.mode, tc.rate, tc.echo, 512)
 			})
 		}
 	}
@@ -55,7 +56,7 @@ func TestDModem(t *testing.T) {
 
 // cpppeer exchanges 20 ms of signed little-endian PCM per transaction.
 // Its separate serial socket carries the command echo followed by user bytes.
-func call(t *testing.T, cfg bt.Config, role, mode string, rate int, echo bool) {
+func call(t *testing.T, cfg bt.Config, role, mode string, rate int, echo bool, size int) {
 	cfg.Training.AnswerTone = 3300 * time.Millisecond
 	cfg.Training.AnswerDelay = 500 * time.Millisecond
 	m, err := bt.New(cfg)
@@ -70,7 +71,7 @@ func call(t *testing.T, cfg bt.Config, role, mode string, rate int, echo bool) {
 	defer syscall.Close(fds[0])
 	child := os.NewFile(uintptr(fds[1]), "DTE")
 	defer child.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second+time.Duration(size/8192)*time.Second)
 	defer cancel()
 	exe := os.Getenv("DMODEM_CPPPEER")
 	if exe == "" {
@@ -104,15 +105,23 @@ func call(t *testing.T, cfg bt.Config, role, mode string, rate int, echo bool) {
 			t.Log(log.String(), m.Stats())
 		}
 	}()
-	tx, rx := make([]byte, 512), make([]byte, 512)
+	tx, rx := make([]byte, size), make([]byte, size)
 	for i := range tx {
 		tx[i], rx[i] = byte(i), byte(255-i)
 	}
+	if size > 512 {
+		// Avoid repeating patterns that would hide whole-block slips.
+		rng := rand.New(rand.NewSource(32))
+		rng.Read(tx)
+		rng.Read(rx)
+	}
 	var pcm, local, previous [160]int16
 	var buf [8192]byte
-	var got []byte
+	got := make([]byte, 0, size+64)
+	received := make([]byte, 0, size)
+	sent, peerSent := 0, 0
 	online, drained := 0, 0
-	for block := 0; block < 1250; block++ {
+	for block := 0; block < 1250+size*10*50/rate; block++ {
 		if err := m.Transmit(local[:]); err != nil {
 			t.Fatal(err)
 		}
@@ -132,7 +141,12 @@ func call(t *testing.T, cfg bt.Config, role, mode string, rate int, echo bool) {
 		if err := m.Receive(pcm[:]); err != nil {
 			t.Fatal(err)
 		}
-		n, _, err := syscall.Recvfrom(fds[0], buf[:], syscall.MSG_DONTWAIT)
+		n, err := m.ReadAvailable(buf[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		received = append(received, buf[:n]...)
+		n, _, err = syscall.Recvfrom(fds[0], buf[:], syscall.MSG_DONTWAIT)
 		if err == nil {
 			got = append(got, buf[:n]...)
 		} else if err != syscall.EAGAIN {
@@ -143,15 +157,25 @@ func call(t *testing.T, cfg bt.Config, role, mode string, rate int, echo bool) {
 		}
 		// During setup a DTE byte aborts a D-Modem call. Allow the peer
 		// another half second to complete its own carrier qualification.
-		if online == 26 {
-			if _, err := m.Write(tx); err != nil {
-				t.Fatal(err)
+		if online >= 26 {
+			// Limit the backlog on each DTE. A blocking write of the whole
+			// payload would stall the PCM loop that drains the peer.
+			if sent < size && sent <= len(got)+512 {
+				n, err := m.Write(tx[sent:min(sent+512, size)])
+				if err != nil {
+					t.Fatal(err)
+				}
+				sent += n
 			}
-			if n, err := syscall.Write(fds[0], rx); err != nil || n != len(rx) {
-				t.Fatalf("DTE write %d: %v", n, err)
+			if peerSent < size && peerSent <= len(received)+512 {
+				n, err := syscall.Write(fds[0], rx[peerSent:min(peerSent+512, size)])
+				if err != nil {
+					t.Fatal(err)
+				}
+				peerSent += n
 			}
 		}
-		if m.Stats().RxBytes >= uint64(len(rx)) && m.TxIdle() {
+		if len(received) >= size && sent == size && m.TxIdle() {
 			// Allow both receivers to drain their filters and serial queues.
 			drained++
 			if drained == 10 {
@@ -159,9 +183,8 @@ func call(t *testing.T, cfg bt.Config, role, mode string, rate int, echo bool) {
 			}
 		}
 	}
-	n, err := m.ReadAvailable(buf[:])
-	if err != nil || !bytes.Equal(buf[:n], rx) || m.Stats().RxBitRate != rate || m.Stats().FramingErrors != 0 {
-		t.Errorf("BaudTone received %d bytes: %x... (%v)", n, buf[:min(n, 32)], err)
+	if !bytes.Equal(received, rx) || m.Stats().RxBitRate != rate || m.Stats().FramingErrors != 0 {
+		t.Errorf("BaudTone received %d bytes: %x...", len(received), received[:min(len(received), 32)])
 	}
 	if !bytes.Equal(got, append([]byte("ATE0Q1"+init+"\r"), tx...)) {
 		t.Errorf("peer received %d bytes: %x...", len(got), got[:min(len(got), 48)])

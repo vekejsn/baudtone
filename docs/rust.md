@@ -115,6 +115,11 @@ alive. Dropping the call hangs up. Use `drain` before dropping it to wait
 for queued data. `Write::flush` waits indefinitely; `drain` takes its own
 timeout. All timeouts are in milliseconds and zero means no time limit.
 
+For a PBX, `let reg = phone.register(uri, 3600, 30, 10_000)?;` requests
+a one-hour binding, OPTIONS every 30 seconds and a ten-second setup
+timeout. `reg.done()?` reports termination. Drop unregisters; use
+`reg.close()?` to check the result. See [media options and statistics](sip.md#rtp-timing-and-statistics).
+
 `Call` and `&Call` implement `std::io::Read` and `Write`, which report
 `std::io::Error`. Other operations return `baudtone::Result`. For
 negotiated RTP digits use `call.send_dtmf("55#", 2000)` and

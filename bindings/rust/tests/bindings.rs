@@ -117,6 +117,7 @@ fn sip_stream_keeps_phones_alive() -> Result<(), Box<dyn std::error::Error>> {
     let port = UdpSocket::bind("127.0.0.1:0")?.local_addr()?.port();
     let server = Phone::new(PhoneConfig {
         port,
+        jitter_ms: 40,
         ..PhoneConfig::default()
     })?;
     let config = Config {
@@ -142,6 +143,10 @@ fn sip_stream_keeps_phones_alive() -> Result<(), Box<dyn std::error::Error>> {
     let mut got = [0; 7];
     b.read_exact(&mut got)?;
     assert_eq!(&got, b"hello\0\xff");
+    assert!(a.rtp_stats()?.sent > 0 && b.rtp_stats()?.received > 0);
+    assert_eq!(a.retrains()?, 0);
+    assert!(a.renegotiate("PCMA", 2000).is_err());
+    assert_eq!(a.audio_codec()?, "PCMU");
     Ok(())
 }
 

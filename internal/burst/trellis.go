@@ -44,9 +44,85 @@ func (c *Trellis) Encode(q, width int) complex128 {
 
 const Traceback = 16
 
+// Each unit cell stores a nearest label for each subset. Squared distance
+// differences are affine in z, so checking their extrema at the corners
+// proves a decision for the entire cell. Search just the ambiguous subsets
+// where a decision boundary crosses the cell.
+const gridRadius = 10
+const searchSubset = 255
+
+type lookupGrid [2 * gridRadius][2 * gridRadius][8]byte
+
+var nearest = func() (tables [4]lookupGrid) {
+	for k, p := range points {
+		for x := range tables[k] {
+			for y := range tables[k][x] {
+				center := complex(float64(x-gridRadius)+.5, float64(y-gridRadius)+.5)
+				for s := range 8 {
+					label, d := closest(p, center, s)
+					for j := s; j < len(p); j += 8 {
+						diff := p[j] - p[label]
+						if Power(p[j]-center)-d < math.Abs(real(diff))+math.Abs(imag(diff)) {
+							label = searchSubset
+							break
+						}
+					}
+					tables[k][x][y][s] = byte(label)
+				}
+			}
+		}
+	}
+	return tables
+}()
+
+func closest(p []complex128, z complex128, s int) (int, float64) {
+	best, d := s, Power(p[s]-z)
+	for j := s + 8; j < len(p); j += 8 {
+		if cost := Power(p[j] - z); cost < d {
+			best, d = j, cost
+		}
+	}
+	return best, d
+}
+
+func distances(z complex128, k int, dist *[8]float64, label *[8]byte) {
+	p := points[k]
+	x, y := real(z)+gridRadius, imag(z)+gridRadius
+	i, j := int(x), int(y)
+	// Use the original first-label tie break on and near grid lines.
+	if uint(i) < 2*gridRadius && uint(j) < 2*gridRadius &&
+		math.Abs(x-float64(i)-.5) < .5-1e-12 && math.Abs(y-float64(j)-.5) < .5-1e-12 {
+		*label = nearest[k][i][j]
+		for s, l := range label {
+			if l != searchSubset {
+				dist[s] = Power(p[l] - z)
+			} else {
+				b, d := closest(p, z, s)
+				label[s], dist[s] = byte(b), d
+			}
+		}
+		return
+	}
+	for s := range label {
+		b, d := closest(p, z, s)
+		label[s], dist[s] = byte(b), d
+	}
+}
+
+// Each destination has four predecessors: all even states for 0..3
+// and all odd states for 4..7. Keep them in encoder order for ties.
+var incoming = func() (table [8][4]byte) {
+	for from, row := range nextState {
+		for d, to := range row {
+			table[to][from>>1] = byte(2*d | to>>2)
+		}
+	}
+	return table
+}()
+
 type Viterbi struct {
 	diff   int
-	path   [Traceback + 1][8]uint16
+	path   [2 * Traceback][8]uint16 // power-of-two ring, including current symbol
 	metric [8]float64
 }
 
@@ -62,43 +138,44 @@ func NewViterbi(seed Trellis) Viterbi {
 // Decode returns the immediate decision for tracking and a word delayed
 // by Traceback symbols (-1 while the survivor history fills).
 func (r *Viterbi) Decode(z complex128, width, n int) (complex128, int) {
-	const depth = Traceback + 1
+	const mask = 2*Traceback - 1
 	p := points[width-3]
 	var dist, metric [8]float64
-	var label [8]int
-	for i := range dist {
-		dist[i], metric[i] = math.Inf(1), math.Inf(1)
-	}
-	for j, v := range p {
-		if d := Power(v - z); d < dist[j&7] {
-			dist[j&7], label[j&7] = d, j
+	var label [8]byte
+	distances(z, width-3, &dist, &label)
+	h := &r.path[n&mask]
+	best, bestCost := 0, math.Inf(1)
+	for to, row := range incoming {
+		base := to >> 2
+		from, s := base, row[0]&7
+		cost := r.metric[base] + dist[s]
+		if v := r.metric[base+2] + dist[row[1]&7]; v < cost {
+			cost, from, s = v, base+2, row[1]&7
 		}
-	}
-	h := &r.path[n%depth]
-	best := 0
-	for from, m := range r.metric {
-		for d, to := range nextState[from] {
-			subset := 2*d | to>>2
-			if cost := m + dist[subset]; cost < metric[to] {
-				metric[to] = cost
-				h[to] = uint16(from<<8 | label[subset])
-				if cost < metric[best] {
-					best = to
-				}
-			}
+		if v := r.metric[base+4] + dist[row[2]&7]; v < cost {
+			cost, from, s = v, base+4, row[2]&7
+		}
+		if v := r.metric[base+6] + dist[row[3]&7]; v < cost {
+			cost, from, s = v, base+6, row[3]&7
+		}
+		metric[to] = cost
+		h[to] = uint16(from<<8) | uint16(label[s])
+		// Global ties are resolved by predecessor, then input (Y1,Y2).
+		if cost < bestCost || cost == bestCost && h[to]&0x706 < h[best]&0x706 {
+			best, bestCost = to, cost
 		}
 	}
 	for i, m := range metric {
-		r.metric[i] = m - metric[best]
+		r.metric[i] = m - bestCost
 	}
 	target := p[byte(h[best])]
 	if n < Traceback {
 		return target, -1
 	}
 	for j := range Traceback {
-		best = int(r.path[(n-j)%depth][best] >> 8)
+		best = int(r.path[(n-j)&mask][best]>>8) & 7
 	}
-	v := int(byte(r.path[(n-Traceback)%depth][best])) >> 1
+	v := int(byte(r.path[(n-Traceback)&mask][best])) >> 1
 	q := v&^3 | (v-r.diff)&3
 	r.diff = v & 3
 	return target, q

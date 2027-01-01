@@ -15,7 +15,7 @@ type receiver struct {
 	eq                     dsp.Equalizer
 	code                   coder
 	decoder                burst.Viterbi
-	sync                   [syncLen]complex128
+	sync                   *[syncLen]complex128
 	index, data, width     int
 	window                 uint32
 	best, frequency, noise float64
@@ -23,12 +23,29 @@ type receiver struct {
 	gain, symbol           complex128
 }
 
-func newReceiver(caller bool) receiver {
-	r := receiver{filter: burst.NewMatched(2400, 1800, .25), eq: dsp.NewEqualizer(), code: newCoder(caller)}
-	for i := range r.sync {
-		r.sync[i] = r.code.training(i)
+// The known TRN prefix and the scrambler state immediately after it
+// depend only on the transmitting role. Share the immutable reference.
+type prefix struct {
+	symbols [syncLen]complex128
+	code    coder
+}
+
+func trainingPrefix(caller bool) prefix {
+	p := prefix{code: newCoder(caller)}
+	for i := range p.symbols {
+		p.symbols[i] = p.code.training(i)
 	}
-	return r
+	return p
+}
+
+var callerPrefix, answerPrefix = trainingPrefix(true), trainingPrefix(false)
+
+func newReceiver(caller bool) receiver {
+	p := &answerPrefix
+	if caller {
+		p = &callerPrefix
+	}
+	return receiver{filter: burst.NewMatched(2400, 1800, .25), eq: dsp.NewEqualizer(), code: p.code, sync: &p.symbols}
 }
 
 // Correlate with the role-specific start of TRN. This fixes timing,
@@ -70,8 +87,8 @@ func (r *receiver) push(x int16, put func(byte)) uint16 {
 	if f.Wait > 0 {
 		return 0
 	}
-	mid := f.At(f.Period/2 - f.Wait)
-	z := r.eq.Filter(mid/r.gain, f.Symbol()/r.gain)
+	mid, y := f.Symbol()
+	z := r.eq.Filter(mid/r.gain, y/r.gain)
 	i := r.index - 2
 	r.index++
 	if i < syncLen {

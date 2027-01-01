@@ -13,6 +13,8 @@ enum { BT_V21=1, BT_V23=2, BT_BELL103=3, BT_V22=4, BT_BELL212A=5, BT_V22BIS=6,
 enum { BT_ORIGINATE=0, BT_ANSWER=1 };
 enum { BT_NONE=0, BT_EVEN=1, BT_ODD=2 };
 enum { BT_LINK_OFF=0, BT_V42=1, BT_V42BIS=2 };
+/* OR into the link argument of create/dial/accept_link for V.32bis. */
+enum { BT_AUTO_RETRAIN=0x100 };
 enum { BT_IDLE, BT_ORIGINATING, BT_ANSWERING, BT_HANDSHAKE, BT_TRAINING,
        BT_CONNECTED, BT_DISCONNECTED, BT_CLOSED };
 enum { BT_CARRIER_DETECTED=1, BT_CARRIER_LOST, BT_TRAINING_STARTED,
@@ -38,6 +40,11 @@ typedef struct {
     uint32_t tx_compression, rx_compression;
 } bt_link_stats_t;
 typedef struct {
+    uint64_t received, sent, reordered, late, duplicates, dropped, missing_samples;
+    uint64_t jitter_ns, codec_changes, switch_failures;
+    double clock_drift_ppm;
+} bt_rtp_stats_t;
+typedef struct {
     uint64_t sample_index;
     double value;
     int32_t type, error;
@@ -61,6 +68,7 @@ int32_t bt_state(bt_handle_t modem);
 /* Actual line rates (0 before acquisition), for modem or SIP call handles. */
 int32_t bt_tx_bit_rate(bt_handle_t handle);
 int32_t bt_rx_bit_rate(bt_handle_t handle);
+int32_t bt_retrains(bt_handle_t handle, uint64_t *out);
 int32_t bt_receive(bt_handle_t modem, const int16_t *pcm, int32_t count);
 int32_t bt_transmit(bt_handle_t modem, int16_t *pcm, int32_t count);
 /* Data functions return the number accepted/copied. Bits are one per byte. */
@@ -93,6 +101,16 @@ int32_t bt_phone_create(const char *bind_ip, uint16_t port, const char *username
 /* Ordered comma-separated allowlist, e.g. "PCMA,PCMU,G726-40,G722". */
 int32_t bt_phone_create_codecs(const char *bind_ip, uint16_t port, const char *username,
                                const char *password, const char *codecs, bt_handle_t *out);
+/* NULL codecs selects PCMA then PCMU. Jitter buffer: 0 (off) to 200 ms. */
+int32_t bt_phone_create_media(const char *bind_ip, uint16_t port, const char *username,
+                              const char *password, const char *codecs, uint32_t jitter_ms,
+                              uint32_t auto_g711, bt_handle_t *out);
+/* Destroy registration to unregister. Zero expiry requests one hour; zero keepalive disables OPTIONS. */
+int32_t bt_register(bt_handle_t phone, const char *uri, uint32_t expiry_s,
+                    uint32_t keepalive_s, uint32_t timeout_ms, bt_handle_t *registration);
+int32_t bt_registration_done(bt_handle_t registration);
+int32_t bt_call_rtp_stats(bt_handle_t call, bt_rtp_stats_t *out);
+int32_t bt_call_renegotiate(bt_handle_t call, const char *codec, uint32_t timeout_ms);
 /* Negotiated RTP encoding name, including a terminating NUL. Allow 16 bytes. */
 int32_t bt_call_codec(bt_handle_t call, char *dst, int32_t capacity);
 /* Blocking Group 3 fax over G.711. Timeout covers the entire call.

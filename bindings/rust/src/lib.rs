@@ -6,9 +6,9 @@ mod ffi;
 mod modem;
 mod sip;
 
-pub use ffi::Stats;
+pub use ffi::{RtpStats, Stats};
 pub use modem::{Config, Event, EventKind, Link, Modem, Parity, Role, Standard, State};
-pub use sip::{Call, FaxTransport, Phone, PhoneConfig};
+pub use sip::{Call, FaxTransport, Phone, PhoneConfig, Registration};
 
 use std::{fmt, io};
 
@@ -95,6 +95,20 @@ impl Handle {
         Ok(Self(id))
     }
 
+    fn retrains(&self) -> Result<u64> {
+        let mut count = 0;
+        status(unsafe { ffi::bt_retrains(self.0, &mut count) })?;
+        Ok(count)
+    }
+
+    fn close(&mut self) -> Result<()> {
+        let id = std::mem::take(&mut self.0);
+        if id == 0 {
+            return Ok(());
+        }
+        status(unsafe { ffi::bt_destroy(id) })
+    }
+
     fn link_stats(&self) -> Result<LinkStats> {
         let mut stats = ffi::LinkStats::default();
         status(unsafe { ffi::bt_link_stats(self.0, &mut stats) })?;
@@ -113,7 +127,7 @@ impl Handle {
 
 impl Drop for Handle {
     fn drop(&mut self) {
-        unsafe { ffi::bt_destroy(self.0) };
+        let _ = self.close();
     }
 }
 

@@ -48,6 +48,22 @@ func TestWidebandLine(t *testing.T) {
 	}
 }
 
+func TestFractionalDelay(t *testing.T) {
+	// At 8 kHz the delay is 2.5 samples. Each impulse must emerge as
+	// two equal samples even when the small delay ring wraps between them.
+	line, err := simulation.NewLine(simulation.Config{Delay: 312500 * time.Nanosecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := []int16{100, 0, 0, 0, 0, -40, 0, 0, 0}
+	b := make([]int16, len(a))
+	line.Process(a[:3], b[:3])
+	line.Process(a[3:], b[3:])
+	if want := []int16{0, 0, 50, 50, 0, 0, 0, -20, -20}; !slices.Equal(b, want) {
+		t.Fatalf("delayed pulses: got %v, want %v", b, want)
+	}
+}
+
 func TestRun(t *testing.T) {
 	a, _ := bt.New(bt.Config{Standard: bt.V23, BufferSize: 2})
 	b, _ := bt.New(bt.Config{Standard: bt.V23, Role: bt.Answer, BufferSize: 1})

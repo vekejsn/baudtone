@@ -42,19 +42,55 @@ the caller hangs up.
 | `MuLaw` | `false` | Prefer PCMU over PCMA when `Codecs` is nil. |
 | `Codecs` | `nil` | Set an ordered list of permitted audio codecs, overriding `MuLaw`. Use one name to require a specific codec. |
 | `Username`, `Password` | Empty | Respond to outgoing digest challenges. |
+| `JitterBuffer` | `0` | Set a receive delay of up to 200 ms to absorb packet reordering and track clock drift. |
+| `AutoG711` | `false` | Request an allowed G.711 codec when the receiver detects a sustained fax or modem tone. |
 
 Create one phone with `sip.New` and keep it open while calls use it.
 Dial a complete URI such as `sip:modem@192.0.2.10:15060`, replacing the
 example address with the peer's real address. The SIP port handles
 signaling. SDP advertises separate UDP ports for media; both peers must
-be able to reach them. Use a direct URI or a PBX route that accepts
-calls without registration. The endpoint doesn't implement REGISTER,
-NAT traversal or telephone-number lookup.
+be able to reach them. Direct calls don't require registration.
 
 The audio interface uses 8 kHz mono with 20 ms writes. For modem data use a
 pass-through route without speech transcoding or silence suppression.
 `Dial` and `Accept` choose the role and set `Training.WaitCarrier`.
 They reject raw bits and sample rates other than 8000 Hz.
+
+## Register with a PBX
+
+Use the local interface IP that the PBX can reach. Replace the example
+addresses and set `BAUDTONE_SIP_PASSWORD` in the environment:
+
+```sh
+build/baudtone hayes --pty --bind 192.0.2.20:5060 \
+  --register sip:301@pbx.example --username 301 --keepalive 30s \
+  --server pbx.example --auto-answer 1
+```
+
+`--server` routes numeric dial strings. Registration tells the PBX where
+to send incoming calls. OPTIONS keepalives use the signaling socket;
+they don't provide NAT traversal for media.
+
+In Go, call `Register` once per phone. The context limits setup only:
+
+```go
+reg, err := phone.Register(ctx, "sip:301@pbx.example", sip.RegisterOptions{
+    Expiry: time.Hour, KeepAlive: 30 * time.Second,
+})
+if err != nil {
+    return err
+}
+defer reg.Close()
+```
+
+The phone requests an hour by default (whole seconds, up to 24 hours).
+It refreshes after three quarters of the requested lifetime or the shorter
+lifetime the registrar grants. `KeepAlive` defaults to off; use at least
+one second when enabled. If maintenance fails, `reg.Done()` closes and
+`reg.Close()` returns the error. Closing the registration or phone sends
+`Expires: 0` for this contact only. The CLI retries failed maintenance
+on the same phone, with delays doubling from one second up to 30 seconds.
+Go applications can call `Register` again after `reg.Done()` closes.
 
 ## Codec negotiation
 
@@ -62,8 +98,7 @@ The default offer includes **PCMA then PCMU**. On incoming calls BaudTone
 selects the first codec in its own list that the caller offered. If the
 lists don't overlap, it returns SIP 488. Both endpoints can detect this
 with `errors.Is(err, bt.ErrMode)` or `BT_WRONG_MODE` in C. Telephone events negotiate
-separately. The codec is fixed for the call: a training failure won't
-trigger a second offer.
+separately. A training failure alone won't trigger a second offer.
 
 For a route you have tested with ADPCM, add it after G.711:
 
@@ -103,7 +138,56 @@ CLEARMODE and T.38 negotiate independently of this list.
 | Python | `bt.SIP(codecs=["pcma", "pcmu", "g726-40"])` | `call.audio_codec` |
 | Rust | `Phone::with_codecs(config, "PCMA,PCMU,G726-40")?` | `call.audio_codec()?` |
 | C | `bt_phone_create_codecs(ip, port, user, password, "PCMA,PCMU", &phone)` | `bt_call_codec(call, buf, sizeof buf)` with `char buf[16]` |
-| C++14 | `baudtone::SIP phone(baudtone::SIP::Codecs{"PCMA,PCMU"});` | C API on the call handle |
+| C++14 | `baudtone::SIP phone(baudtone::SIP::Codecs{"PCMA,PCMU"});` | `call.audio_codec()` |
+
+### Change codecs during a call
+
+Use `conn.Renegotiate(ctx, "PCMA")` or `toneCall.Renegotiate(ctx, "PCMA")`
+to send a codec-only re-INVITE. For raw PCM, use `audio.(sip.AudioCall)`
+to access the same methods. Both endpoints must allow the new codec.
+A rejected offer leaves the current codec active. Check for `bt.ErrMode`
+on incompatible offers or `sip.ErrOfferPending` for overlapping requests.
+If an offer times out after transmission, the accepted answer is unusable,
+or acknowledgment fails, the call closes because the peers may be using
+different codecs.
+
+Keep the RTP address and port, send/receive direction and negotiated
+telephone-event payload unchanged. Use the original or configured payload
+mapping. This operation doesn't switch to T.38.
+
+With `AutoG711` (Hayes `--auto-g711`), the first sustained incoming
+1100, 2100, 2225 or 2250 Hz tone during PCM reads triggers one automatic
+request if the call uses ADPCM and the phone permits G.711. The offer
+includes only permitted G.711 codecs. Prefer G.711 at setup when possible:
+switching after modem training can interrupt data.
+
+## RTP timing and statistics
+
+Try `JitterBuffer: 40*time.Millisecond` (`--jitter-buffer 40ms`) for two
+packets of headroom. The receiver queues up to 32 audio packets and
+decodes them in timestamp order. Timed playout fills short gaps with
+silence, using the last decoded packet's duration when the queue is empty.
+It adjusts its pace for sender clock drift up to ±500 ppm.
+After a second without packets it waits for fresh audio. Zero delay skips
+timed playout and gap filling. Neither setting reconstructs lost samples.
+
+`RTPStats()` on a Go connection, tone call or `sip.AudioCall` reports
+packet counts (`Sent`, `Received`, `Reordered`, `Late`, `Duplicates`,
+`Dropped`), missing 8 kHz samples, smoothed `Jitter` and estimated
+`ClockDriftPPM`. A positive value means the sender runs faster.
+`CodecChanges` counts completed switches and `SwitchFailures` counts
+failed automatic requests. RFC 4733 events use a separate queue.
+
+The native bindings report jitter in nanoseconds (`jitter_ns`) and drift
+in parts per million (`clock_drift_ppm`). Use matching headers, wrappers
+and libraries. The new symbols leave the original ABI v1 structures intact.
+
+| Binding | Playout and automatic switching | Request PCMA | Snapshot |
+|---|---|---|---|
+| [C](c.md#use-a-sip-byte-stream) | `bt_phone_create_media(ip, port, user, pass, codecs, 40, 1, &phone)` | `bt_call_renegotiate(call, "PCMA", 5000)` | `bt_call_rtp_stats(call, &stats)` |
+| [C++](cpp.md#sip-data-calls) | `SIP::Codecs{"G726-40,PCMA", 40, true}` | `call.renegotiate("PCMA")` | `call.rtp_stats()` |
+| [Python](python.md#make-a-sip-call-to-go) | `bt.SIP(jitter_ms=40, auto_g711=True)` | `call.renegotiate("PCMA")` | `call.rtp_stats` |
+| [Rust](rust.md#make-a-sip-call-to-go) | `PhoneConfig { jitter_ms: 40, auto_g711: true, ..Default::default() }` | `call.renegotiate("PCMA", 5000)?` | `call.rtp_stats()?` |
 
 ## Choose the call type
 

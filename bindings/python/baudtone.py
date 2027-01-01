@@ -41,6 +41,13 @@ class LinkStats(c.Structure):
     ).split()] + [("tx_compression", _u), ("rx_compression", _u)]
 
 
+class RTPStats(c.Structure):
+    _fields_ = [(k, _h) for k in (
+        "received sent reordered late duplicates dropped missing_samples "
+        "jitter_ns codec_changes switch_failures"
+    ).split()] + [("clock_drift_ppm", c.c_double)]
+
+
 class Event(c.Structure):
     _fields_ = [("sample_index", _h), ("value", c.c_double), ("type", _i), ("error", _i)]
 
@@ -64,8 +71,12 @@ _bind("stats", [_h, c.POINTER(Stats)])
 _bind("link_stats", [_h, c.POINTER(LinkStats)])
 _bind("next_event", [_h, c.POINTER(Event)])
 _bind("send_break", [_h, _u])
-_bind("phone_create", [c.c_char_p, c.c_uint16, c.c_char_p, c.c_char_p, _u, c.POINTER(_h)])
-_bind("phone_create_codecs", [c.c_char_p, c.c_uint16, c.c_char_p, c.c_char_p, c.c_char_p, c.POINTER(_h)])
+_bind("retrains", [_h, c.POINTER(_h)])
+_bind("phone_create_media", [c.c_char_p, c.c_uint16, c.c_char_p, c.c_char_p, c.c_char_p, _u, _u, c.POINTER(_h)])
+_bind("register", [_h, c.c_char_p, _u, _u, _u, c.POINTER(_h)])
+_bind("registration_done", [_h])
+_bind("call_rtp_stats", [_h, c.POINTER(RTPStats)])
+_bind("call_renegotiate", [_h, c.c_char_p, _u])
 _bind("call_codec", [_h, _p, _i])
 _bind("fax_send", [_h, c.c_char_p, c.c_char_p, _u])
 _bind("fax_receive", [_h, c.c_char_p, _u])
@@ -118,8 +129,9 @@ def _config(standard=V21, role=ORIGINATE, sample_rate=8000, serial="8N1", **opti
 
 
 class _Resource:
-    def __init__(self, handle):
+    def __init__(self, handle, owner=None):
         self._handle = handle.value
+        self._owner = owner  # Keep the phone alive until its child handle is destroyed.
         self._destroy = weakref.finalize(self, _lib.bt_destroy, self._handle)
 
     def __enter__(self):
@@ -131,6 +143,7 @@ class _Resource:
     def close(self):
         code = self._destroy()
         if code is not None:
+            self._owner = None
             _check(code)
 
 
@@ -162,7 +175,25 @@ class DTMF(_Resource):
         return buf.raw[:n].decode("ascii")
 
 
+def _link(link, auto_retrain):
+    if link not in (LINK_OFF, V42, V42BIS):
+        raise ValueError("invalid link")
+    return link | (0x100 if auto_retrain else 0)
+
+
+def _string(value):
+    if "\0" in value:
+        raise ValueError("embedded NUL")
+    return value.encode()
+
+
 class _Line(_Resource):
+    @property
+    def retrains(self):
+        result = _h()
+        _check(_lib.bt_retrains(self._handle, c.byref(result)))
+        return result.value
+
     @property
     def link_stats(self):
         result = LinkStats()
@@ -180,15 +211,15 @@ class _Line(_Resource):
 
 class Modem(_Line):
     def __init__(self, standard=V21, role=ORIGINATE, sample_rate=8000, serial="8N1",
-                 simplex=False, link=LINK_OFF, **options):
+                 simplex=False, link=LINK_OFF, auto_retrain=False, **options):
         cfg = _config(standard, role, sample_rate, serial, **options)
         handle = _h()
         if simplex:
-            if link:
-                raise ValueError("LAPM needs full duplex")
+            if link or auto_retrain:
+                raise ValueError("LAPM and retraining need full duplex")
             _check(_simplex(c.byref(cfg), c.byref(handle)))
         else:
-            _check(_create_link(c.byref(cfg), _size(link), c.byref(handle)))
+            _check(_create_link(c.byref(cfg), _link(link, auto_retrain), c.byref(handle)))
         super().__init__(handle)
         self._raw = bool(cfg.raw_bits)
 
@@ -250,6 +281,16 @@ class Modem(_Line):
 
 class Call(_Line):
     """Blocking byte stream. Writes enqueue data; reads may return short."""
+
+    @property
+    def rtp_stats(self):
+        result = RTPStats()
+        _check(_lib.bt_call_rtp_stats(self._handle, c.byref(result)))
+        return result
+
+    def renegotiate(self, codec, timeout_ms=5000):
+        _check(_lib.bt_call_renegotiate(self._handle, _string(codec), _size(timeout_ms)))
+
     @property
     def audio_codec(self):
         buf = c.create_string_buffer(16)
@@ -279,26 +320,36 @@ class Call(_Line):
         return chr(_check(_lib.bt_call_read_dtmf(self._handle, _size(timeout_ms))))
 
 
+class Registration(_Resource):
+    @property
+    def done(self):
+        return bool(_check(_lib.bt_registration_done(self._handle)))
+
+
 class SIP(_Resource):
-    def __init__(self, bind_ip="127.0.0.1", port=0, username="", password="", mulaw=False, *, codecs=None):
+    def __init__(self, bind_ip="127.0.0.1", port=0, username="", password="", mulaw=False, *,
+                 codecs=None, jitter_ms=0, auto_g711=False):
         if not 0 <= port <= 65535:
             raise ValueError("invalid port")
         handle = _h()
-        args = (bind_ip.encode(), port, username.encode(), password.encode())
         if codecs is None:
-            _check(_lib.bt_phone_create(*args, mulaw, c.byref(handle)))
-        else:
-            names = codecs if isinstance(codecs, str) else ",".join(codecs)
-            if "\0" in names:
-                raise ValueError("invalid codec list")
-            _check(_lib.bt_phone_create_codecs(*args, names.encode("ascii"), c.byref(handle)))
+            codecs = "PCMU,PCMA" if mulaw else "PCMA,PCMU"
+        names = codecs if isinstance(codecs, str) else ",".join(codecs)
+        _check(_lib.bt_phone_create_media(_string(bind_ip), port, _string(username),
+               _string(password), _string(names), _size(jitter_ms), _size(auto_g711), c.byref(handle)))
         super().__init__(handle)
 
-    def dial(self, uri, standard=V21, timeout_ms=30000, link=LINK_OFF, **options):
+    def register(self, uri, expiry_s=0, keepalive_s=0, timeout_ms=10000):
+        handle = _h()
+        _check(_lib.bt_register(self._handle, _string(uri), _size(expiry_s), _size(keepalive_s),
+                                _size(timeout_ms), c.byref(handle)))
+        return Registration(handle, self)
+
+    def dial(self, uri, standard=V21, timeout_ms=30000, link=LINK_OFF, auto_retrain=False, **options):
         cfg, handle = _config(standard, **options), _h()
-        _check(_lib.bt_dial_link(self._handle, uri.encode(), c.byref(cfg), _size(link),
+        _check(_lib.bt_dial_link(self._handle, _string(uri), c.byref(cfg), _link(link, auto_retrain),
                              _size(timeout_ms), c.byref(handle)))
-        return Call(handle)
+        return Call(handle, self)
 
     def send_fax(self, uri, path, timeout_ms=900000, *, t38=False):
         """Send a TIFF by G.711 or direct T.38 and wait for confirmation."""
@@ -310,8 +361,8 @@ class SIP(_Resource):
         receive = _lib.bt_fax_receive_t38 if t38 else _lib.bt_fax_receive
         _check(receive(self._handle, os.fsencode(path), _size(timeout_ms)))
 
-    def accept(self, standard=V21, timeout_ms=0, link=LINK_OFF, **options):
+    def accept(self, standard=V21, timeout_ms=0, link=LINK_OFF, auto_retrain=False, **options):
         cfg, handle = _config(standard, **options), _h()
-        _check(_lib.bt_accept_link(self._handle, c.byref(cfg), _size(link),
+        _check(_lib.bt_accept_link(self._handle, c.byref(cfg), _link(link, auto_retrain),
                                _size(timeout_ms), c.byref(handle)))
-        return Call(handle)
+        return Call(handle, self)

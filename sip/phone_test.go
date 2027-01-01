@@ -58,12 +58,26 @@ func TestCodecNegotiation(t *testing.T) {
 	}
 }
 
+func TestModemToneSwitch(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real-time V.32bis call")
+	}
+	cfg := sip.Config{Codecs: []string{"G726-40", "PCMA"}, AutoG711: true, JitterBuffer: 60 * time.Millisecond}
+	// Both prefer ADPCM at setup. The caller must recognize the 2100 Hz
+	// answering tone and switch the live dialog before the TRN exchange.
+	localCall(t, bt.V32bis, cfg, cfg, "PCMA")
+}
+
 func localCall(t *testing.T, s bt.Standard, from, to sip.Config, want string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	caller, _ := endpointWith(t, from)
 	server, port := endpointWith(t, to)
 	cfg := bt.Config{Standard: s}
+	if s == bt.V32bis {
+		cfg.Training.AutoRetrain = true
+		cfg.Link = bt.V42bis
+	}
 	results := make(chan error, 1)
 	go func() {
 		c, err := server.Accept(ctx, cfg)
@@ -101,6 +115,9 @@ func localCall(t *testing.T, s bt.Standard, from, to sip.Config, want string) {
 	defer c.Close()
 	if c.AudioCodec() != want {
 		t.Fatalf("caller codec %s, want %s", c.AudioCodec(), want)
+	}
+	if s == bt.V32bis && (c.RTPStats().CodecChanges != 1 || c.Stats().TxBitRate != 14400) {
+		t.Fatal(c.RTPStats(), c.Stats())
 	}
 	c.SetDeadline(time.Now().Add(4 * time.Second))
 	if s == bt.V22bis {

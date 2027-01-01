@@ -14,9 +14,10 @@ func TestStreamingCodec(t *testing.T) {
 	r.Read(random)
 	repeat := bytes.Repeat([]byte("abcabc\x00\xff"), 4000)
 	src := bytes.Join([][]byte{random, repeat, random, repeat, random}, nil)
-	for _, size := range []int{512, 1024, 2048} {
-		var e v42bis.Encoder
-		var d v42bis.Decoder
+	var e v42bis.Encoder
+	var d v42bis.Decoder
+	// Reuse a negotiated size, then grow and shrink across calls.
+	for _, size := range []int{512, 512, 1024, 2048, 512} {
 		if e.Reset(size, 32) != nil || d.Reset(size, 32) != nil {
 			t.Fatal("reset failed")
 		}

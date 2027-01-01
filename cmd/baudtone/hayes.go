@@ -23,10 +23,12 @@ type stdio struct {
 func runHayes(args []string) error {
 	fs := flag.NewFlagSet("hayes", flag.ContinueOnError)
 	cfg := bt.Config{}
+	fs.IntVar(&cfg.BufferSize, "buffer-size", 8192, "modem serial queue bytes per direction")
 	linkFlag(fs, &cfg)
 	pty := fs.Bool("pty", false, "create a raw pseudo-terminal instead of stdin/stdout")
 	standard := standardFlag(fs, bt.V22)
 	fs.BoolVar(&cfg.ReverseChannels, "reverse", false, "reverse V.23 channels")
+	fs.BoolVar(&cfg.Training.AutoRetrain, "retrain", false, "enable V.32bis retraining and rate fallback")
 	sip := addSIPFlags(fs, "127.0.0.1:5060", false)
 	server := fs.String("server", "", "SIP host[:port] for numeric ATD destinations")
 	auto := fs.Int("auto-answer", 0, "answer after this many rings (0 for manual)")
@@ -45,7 +47,9 @@ func runHayes(args []string) error {
 		return err
 	}
 	probe.Close()
-	phone, err := sip.open()
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	phone, err := sip.open(ctx)
 	if err != nil {
 		return err
 	}
@@ -69,8 +73,6 @@ func runHayes(args []string) error {
 		}()
 		terminal = stdio{reader, os.Stdout}
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
 	line := sipline.Line{Phone: phone, Modem: cfg, Server: *server}
 	err = hayes.Run(ctx, terminal, hayes.Config{Line: line, AutoAnswer: *auto})
 	if errors.Is(err, context.Canceled) {

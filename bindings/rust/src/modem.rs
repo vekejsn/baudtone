@@ -47,6 +47,7 @@ pub struct Config {
     pub standard: Standard,
     pub role: Role,
     pub link: Link,
+    pub auto_retrain: bool,
     pub sample_rate: u32,
     pub data_bits: u32,
     pub parity: Parity,
@@ -69,6 +70,7 @@ impl Default for Config {
             standard: Standard::V21,
             role: Role::Originate,
             link: Link::Off,
+            auto_retrain: false,
             sample_rate: 8000,
             data_bits: 8,
             parity: Parity::None,
@@ -88,6 +90,10 @@ impl Default for Config {
 }
 
 impl Config {
+    pub(crate) fn link_flags(&self) -> u32 {
+        self.link as u32 | if self.auto_retrain { 0x100 } else { 0 }
+    }
+
     pub(crate) fn native(&self) -> ffi::Config {
         ffi::Config {
             abi: ffi::ABI,
@@ -159,7 +165,7 @@ pub struct Modem {
 impl Modem {
     pub fn new(config: Config) -> Result<Self> {
         let handle = Handle::create(|out| unsafe {
-            ffi::bt_create_link(&config.native(), config.link as u32, out)
+            ffi::bt_create_link(&config.native(), config.link_flags(), out)
         })?;
         Ok(Self {
             handle,
@@ -169,7 +175,7 @@ impl Modem {
 
     /// One-way recording mode, without the bidirectional handshake.
     pub fn simplex(config: Config) -> Result<Self> {
-        if config.link != Link::Off {
+        if config.link != Link::Off || config.auto_retrain {
             return Err(Error::WrongMode);
         }
         let handle =
@@ -246,6 +252,10 @@ impl Modem {
         let mut stats = Stats::default();
         status(unsafe { ffi::bt_stats(self.handle.0, &mut stats) })?;
         Ok(stats)
+    }
+
+    pub fn retrains(&self) -> Result<u64> {
+        self.handle.retrains()
     }
 
     pub fn link_stats(&self) -> Result<LinkStats> {

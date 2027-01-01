@@ -30,8 +30,7 @@ func call(c *stream.Conn, err error) (*hayes.Call, error) {
 		}
 		return nil, err
 	}
-	s := c.Stats()
-	return &hayes.Call{ReadWriteCloser: c, Rate: max(s.TxBitRate, s.RxBitRate)}, nil
+	return &hayes.Call{ReadWriteCloser: c, Rate: c.LineRate()}, nil
 }
 
 func (l Line) Dial(ctx context.Context, dest string) (*hayes.Call, error) {

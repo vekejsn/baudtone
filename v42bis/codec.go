@@ -22,7 +22,7 @@ type node struct {
 }
 
 type dictionary struct {
-	nodes                    [MaxCodes]node
+	nodes                    []node
 	size, limit, next, width int
 	match, previous, added   uint16
 	escape                   byte
@@ -35,7 +35,13 @@ func (d *dictionary) reset(size, limit int) error {
 	if size < 512 || size > MaxCodes || limit < 6 || limit > MaxString {
 		return ErrParameters
 	}
-	*d = dictionary{size: size, limit: limit, next: first, width: 9}
+	nodes := d.nodes
+	if len(nodes) == size {
+		clear(nodes)
+	} else {
+		nodes = make([]node, size)
+	}
+	*d = dictionary{nodes: nodes, size: size, limit: limit, next: first, width: 9}
 	for i := 0; i < 256; i++ {
 		d.nodes[i+3] = node{value: byte(i), length: 1}
 	}
@@ -100,6 +106,7 @@ func (d *dictionary) matchByte(b byte) uint16 {
 }
 
 // Encoder starts in transparent mode. Reset once per negotiated connection.
+// Do not copy an Encoder after its first Reset.
 type Encoder struct {
 	dictionary
 	chars, cost int
@@ -186,6 +193,7 @@ func (e *Encoder) Encode(dst, src []byte, flush bool) []byte {
 }
 
 // Decoder accepts arbitrary fragments, including split escapes and codewords.
+// Do not copy a Decoder after its first Reset.
 type Decoder struct {
 	dictionary
 	escaped bool

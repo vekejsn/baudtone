@@ -7,6 +7,7 @@ import (
 
 	bt "baudtone"
 	"baudtone/dtmf"
+	"baudtone/stream"
 )
 
 // ToneCall runs full-duplex audio without training a modem. In-band keys
@@ -41,7 +42,7 @@ func (i *Incoming) AnswerTones(ctx context.Context) (*ToneCall, error) {
 }
 
 func (p *Phone) startTones(a *audio) (*ToneCall, error) {
-	if err := a.open(); err != nil {
+	if err := a.open(p); err != nil {
 		a.Close()
 		return nil, err
 	}
@@ -57,9 +58,13 @@ func (p *Phone) startTones(a *audio) (*ToneCall, error) {
 	return c, nil
 }
 
-func (c *ToneCall) Done() <-chan struct{} { return c.a.closed }
-func (c *ToneCall) Close() error          { return c.a.Close() }
-func (c *ToneCall) AudioCodec() string    { return c.a.AudioCodec() }
+func (c *ToneCall) Done() <-chan struct{}     { return c.a.closed }
+func (c *ToneCall) Close() error              { return c.a.Close() }
+func (c *ToneCall) AudioCodec() string        { return c.a.AudioCodec() }
+func (c *ToneCall) RTPStats() stream.RTPStats { return c.a.RTPStats() }
+func (c *ToneCall) Renegotiate(ctx context.Context, codec string) error {
+	return c.a.Renegotiate(ctx, codec)
+}
 
 // ReadDTMF receives an RTP telephone event, or ErrMode if not negotiated.
 func (c *ToneCall) ReadDTMF(ctx context.Context) (byte, error) {

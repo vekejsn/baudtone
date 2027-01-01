@@ -38,57 +38,105 @@ const (
 // Pump owns both directions of one call. Next and Push advance independent
 // sample clocks, normally in alternating blocks of up to 20 ms.
 type Pump struct {
-	caller                                   bool
-	peak, threshold                          float64
-	txTime, rxTime, start, change, firstFlip int64
-	stage                                    stage
-	tx                                       burst.Modulator
-	rx                                       receiver
-	code                                     coder
-	index, extraS, width                     int
-	rates, selected                          uint16
-	finish                                   bool
-	tone, upper, ans                         dsp.Correlator
-	phasors                                  [80]complex128
-	stable, answerRun                        int
-	echo                                     dsp.Echo
-	local                                    [4096]int16
-	trainFrom, trainUntil                    int64
-	power                                    float64
-	quietSamples                             int
-	upperTone                                bool
-	AnswerSeen                               bool
+	caller            bool
+	initialRates      uint16
+	peak, threshold   float64
+	delay, toneLength int64
+	tone, upper, ans  dsp.Correlator
+
+	txTime, rxTime int64
+	echo           dsp.Echo
+	local          [1024]int16
+	extended       *[4096]int16 // only for transmit leads over 128 ms
+	AnswerSeen     bool
+	trainingState
+}
+
+// Only this part of the pump is discarded when renegotiating the rate.
+type trainingState struct {
+	start, change, firstFlip    int64
+	tx                          burst.Modulator
+	rx                          receiver
+	code                        coder
+	index, extraS, width        int
+	rates, selected             uint16
+	stage                       stage
+	finish                      bool
+	upperTone                   bool
+	phasors                     [80]complex128
+	stable, answerRun           int
+	trainFrom, trainUntil       int64
+	power                       float64
+	quietSamples                int
+	requestSamples, poorSamples int
+	lastSample                  float64
 }
 
 func New(caller bool, maxRate int, peak, threshold float64, delay, tone int64) *Pump {
-	p := &Pump{caller: caller, peak: peak, threshold: threshold,
-		tx: burst.NewModulator(2400, 1800, .25), rx: newReceiver(!caller),
-		rates: rate4800, ans: dsp.NewCorrelator(8000, 2100, 80)}
+	rates := uint16(rate4800)
 	if maxRate == 9600 {
-		p.rates |= rate9600 | coded
+		rates |= rate9600 | coded
 	}
+	return newPump(caller, rates, peak, threshold, delay, tone)
+}
+
+func newPump(caller bool, rates uint16, peak, threshold float64, delay, tone int64) *Pump {
+	p := &Pump{caller: caller, peak: peak, threshold: threshold, initialRates: rates,
+		delay: delay, toneLength: tone}
 	if caller {
+		p.ans = dsp.NewCorrelator(8000, 2100, 80)
 		p.tone = dsp.NewCorrelator(8000, 600, 40)
 		p.upper = dsp.NewCorrelator(8000, 3000, 40)
 	} else {
 		p.tone = dsp.NewCorrelator(8000, 1800, 40)
-		p.start = delay
-		p.change = delay + tone
 	}
+	p.startCall()
 	return p
 }
 
 // NewBis advertises V.32bis and all rates up to maxRate, including
 // the V.32 fallback rates supported by the local profile.
 func NewBis(caller bool, maxRate int, peak, threshold float64, delay, tone int64) *Pump {
-	p := New(caller, 4800, peak, threshold, delay, tone)
-	p.rates |= bis
+	return newPump(caller, bisRates(maxRate), peak, threshold, delay, tone)
+}
+
+func bisRates(maxRate int) uint16 {
+	rates := uint16(rate4800 | bis)
 	for width, bit := range rateBits {
 		if width*2400 <= maxRate {
-			p.rates |= bit
+			rates |= bit
 		}
 	}
-	return p
+	return rates
+}
+
+// Reset starts a fresh call at the original rate cap, reusing the pump
+// and tone detector windows. No echo or timing state crosses calls.
+func (p *Pump) Reset() {
+	p.txTime, p.rxTime = 0, 0
+	p.echo = dsp.Echo{}
+	// Push only reads samples written since txTime was reset.
+	p.startCall()
+}
+
+func (p *Pump) startCall() {
+	p.restart(p.initialRates)
+	if !p.caller {
+		p.start, p.change = p.delay, p.delay+p.toneLength
+	}
+}
+
+func (p *Pump) restart(rates uint16) {
+	p.AnswerSeen = false
+	p.tone.Reset()
+	if p.caller {
+		p.upper.Reset()
+		p.ans.Reset()
+	}
+	p.trainingState = trainingState{
+		rates: rates,
+		tx:    burst.NewModulator(2400, 1800, .25), rx: newReceiver(!p.caller),
+	}
 }
 
 func (p *Pump) Training() bool { return p.stage >= waitR1 }
@@ -99,6 +147,48 @@ func (p *Pump) Rate() int {
 	return 0
 }
 func (p *Pump) Power() float64 { return p.power }
+
+// Retrain checks the last echo-cancelled sample for V.32 §5.5 AA/AC signals.
+// The requester drops one rate; a responder retains its existing cap.
+func (p *Pump) Retrain() bool {
+	if p.selected&bis != bis || p.Rate() == 0 {
+		return false
+	}
+	tone := p.tone.Push(p.lastSample)
+	if p.caller {
+		tone = max(tone, p.upper.Push(p.lastSample))
+	}
+	if tone > max(p.threshold, .28*p.power) {
+		p.requestSamples++
+	} else {
+		p.requestSamples = 0
+	}
+	// Require sustained decision error after convergence. Let the normal
+	// carrier-loss timer handle silence rather than retraining a dead line.
+	limit := [...]float64{2: 5, 3: 1.6, 4: .8, 5: .4, 6: .2}
+	if p.rx.data > 1200 && p.power > p.threshold && p.rx.noise > limit[p.width] {
+		p.poorSamples++
+	} else {
+		p.poorSamples = max(0, p.poorSamples-2)
+	}
+	if p.requestSamples < 427 && p.poorSamples < 2400 {
+		return false
+	}
+	width := p.width
+	if p.poorSamples >= 2400 {
+		width = max(2, width-1)
+	}
+	// A request can arrive part-way through a receive block whose entire
+	// transmit block has already been rendered. Preserve the reference
+	// samples and both clocks so echo cancellation stays aligned.
+	p.restart(bisRates(width * 2400))
+	if p.caller {
+		p.begin(aa)
+	} else {
+		p.begin(ac)
+	}
+	return true
+}
 func (p *Pump) Diagnostics() (complex128, [9]complex128, float64, float64) {
 	r := &p.rx
 	if r.index == 0 {
@@ -127,7 +217,17 @@ func (p *Pump) train(s stage) {
 
 func (p *Pump) Next(get func() byte) int16 {
 	x := p.transmit(get)
-	p.local[p.txTime%int64(len(p.local))] = x
+	if p.extended == nil && p.txTime-p.rxTime >= int64(len(p.local)) {
+		p.extended = new([4096]int16)
+		for i := p.rxTime; i < p.txTime; i++ {
+			p.extended[i%int64(len(p.extended))] = p.local[i%int64(len(p.local))]
+		}
+	}
+	if p.extended != nil {
+		p.extended[p.txTime%int64(len(p.extended))] = x
+	} else {
+		p.local[p.txTime%int64(len(p.local))] = x
+	}
 	p.txTime++
 	return x
 }
@@ -224,11 +324,16 @@ func (p *Pump) Push(x int16, put func(byte)) {
 	n := p.rxTime
 	p.rxTime++
 	var local int16
-	if n < p.txTime && p.txTime-n <= int64(len(p.local)) {
-		local = p.local[n%int64(len(p.local))]
+	if n < p.txTime {
+		if p.extended == nil {
+			local = p.local[n%int64(len(p.local))]
+		} else if p.txTime-n <= int64(len(p.extended)) {
+			local = p.extended[n%int64(len(p.extended))]
+		}
 	}
 	x = p.echo.Cancel(local, x, n >= p.trainFrom && n < p.trainUntil)
 	y := float64(x)
+	p.lastSample = y
 	p.power += .025 * (y*y - p.power)
 	if p.stage < waitR1 {
 		p.startup(y)

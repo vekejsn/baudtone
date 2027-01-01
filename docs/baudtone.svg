@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 192 192" role="img" aria-labelledby="title">
+  <title id="title">BaudTone</title>
+  <rect width="192" height="192" rx="42" fill="#12233b"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="#4ad6c0" stroke-width="11"
+          d="M56 79V40H106C124 40 136 51 136 67Q136 75 130 80
+             M132 112C146 128 134 152 108 152H56V113"/>
+    <path stroke="#ffb020" stroke-width="9"
+          d="M30 96H65C76 96 76 73 86 73S96 119 106 119S116 96 127 96H162"/>
+  </g>
+</svg>

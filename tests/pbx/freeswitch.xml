@@ -1,0 +1,37 @@
+<document type="freeswitch/xml">
+  <section name="configuration">
+    <configuration name="modules.conf">
+      <modules>
+        <load module="mod_console"/>
+        <load module="mod_dialplan_xml"/>
+        <load module="mod_dptools"/>
+        <load module="mod_sofia"/>
+      </modules>
+    </configuration>
+    <configuration name="sofia.conf">
+      <profiles>
+        <profile name="local">
+          <settings>
+            <param name="sip-ip" value="127.0.0.1"/>
+            <param name="rtp-ip" value="127.0.0.1"/>
+            <param name="sip-port" value="5060"/>
+            <param name="context" value="local"/>
+            <param name="dialplan" value="XML"/>
+            <param name="inbound-codec-prefs" value="PCMA"/>
+            <param name="outbound-codec-prefs" value="PCMA"/>
+            <param name="auth-calls" value="false"/>
+          </settings>
+        </profile>
+      </profiles>
+    </configuration>
+  </section>
+  <section name="dialplan">
+    <context name="local">
+      <extension name="modem">
+        <condition field="destination_number" expression="^200$">
+          <action application="bridge" data="sofia/local/modem@127.0.0.1:15999"/>
+        </condition>
+      </extension>
+    </context>
+  </section>
+</document>

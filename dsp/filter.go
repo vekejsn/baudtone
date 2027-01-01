@@ -16,6 +16,12 @@ func NewCorrelator(rate, hz, size int) Correlator {
 	return Correlator{window: make([]complex128, size), step: complex(c, s), phase: 1, scale: 2 / float64(size*size)}
 }
 
+// Reset discards the signal history while retaining the window and frequency.
+func (f *Correlator) Reset() {
+	clear(f.window)
+	*f = Correlator{window: f.window, step: f.step, scale: f.scale, phase: 1}
+}
+
 // Push returns mean square power in PCM units.
 func (f *Correlator) Push(x float64) float64 {
 	v := f.phase * complex(x, 0)

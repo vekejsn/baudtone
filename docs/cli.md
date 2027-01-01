@@ -45,10 +45,21 @@ is 256 × 2 × 8 bits. A payload mismatch produces a nonzero exit status.
 The last three commands negotiate 14400, 12000 and 9600 bit/s on a
 clean line. With noise, V.32bis may choose a lower rate during training.
 
+For a longer test, send 1 MiB in each direction on one continuous call:
+
+```sh
+build/baudtone benchmark --standard v32bis --codec g726-40 --bytes 1048576
+```
+
+That's **16,777,216 payload bits** across both directions. Use
+[`make soak`](verification.md#long-transfers) to check several codecs,
+noisy links and recovery during a transfer.
+
 ### Reproduce a noisy line
 
-`benchmark` and `loopback` run the same bidirectional test. This example
-uses A-law, a 14 dB signal-to-noise ratio and a fixed seed:
+`benchmark` and `loopback` run the same bidirectional test. For CPU cost
+per modem after training, use [BenchmarkTransfer](performance.md#measure-a-transfer).
+This example uses A-law, a 14 dB signal-to-noise ratio and a fixed seed:
 
 ```sh
 build/baudtone benchmark --standard v22bis --link v42bis \
@@ -68,7 +79,7 @@ Keep the seed fixed and vary one impairment to compare runs.
 | `--reverse` | Off | Swap the V.23 channels on both modems |
 | `--link` | `off` | `v42` requires LAPM; `v42bis` also offers compression |
 | `--rate` | `8000` | PCM sample rate in Hz |
-| `--bytes` | `256` | Bytes per direction, 1–1,048,576 |
+| `--bytes` | `256` | Bytes per direction, 1–104,857,600 (100 MiB). Budget about four times this value for the sent and received buffers. |
 | `--codec` | `linear` | Linear PCM, `pcma` (A-law), `pcmu` (µ-law) or a [G.726 or G.722 profile](#line-codecs) |
 | `--snr` | `0` | Signal-relative noise in dB; zero disables noise |
 | `--shift` | `0` | Frequency shift in Hz |

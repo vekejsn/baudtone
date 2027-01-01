@@ -121,6 +121,24 @@ func TestCarrier(t *testing.T) {
 	}
 }
 
+func TestPartialRawWrite(t *testing.T) {
+	m := newModem(t, bt.Config{Standard: bt.V21, RawBits: true, BufferSize: 5})
+	for _, tc := range []struct {
+		bits []byte
+		n    int
+		err  error
+	}{
+		{[]byte{1, 0, 2, 1}, 2, bt.ErrConfig},
+		{[]byte{0, 1}, 2, nil},
+		{[]byte{1, 2}, 1, bt.ErrConfig},
+		{[]byte{0, 2}, 0, bt.ErrFull},
+	} {
+		if n, err := m.WriteBits(tc.bits); n != tc.n || err != tc.err {
+			t.Fatalf("WriteBits(%v): got %d, %v; want %d, %v", tc.bits, n, err, tc.n, tc.err)
+		}
+	}
+}
+
 func TestSteadyState(t *testing.T) {
 	for _, standard := range []bt.Standard{bt.Bell103, bt.V22, bt.Bell212A, bt.V22bis} {
 		a := newModem(t, bt.Config{Standard: standard})
