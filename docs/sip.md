@@ -76,6 +76,9 @@ without LAPM, omit `Link` on both ends. SIP negotiates the audio codec;
 the modems [negotiate the line rate](modem.md#training-and-fallback)
 over that audio.
 
+For an interactive example, [run the bulletin board](bbs.md). It uses
+the same call setup with a shared message board and one terminal per call.
+
 ## Configure the endpoint
 
 | `sip.Config` field | Default | When to change it |

@@ -10,6 +10,7 @@ and a source checkout. Run commands from its root unless a guide says otherwise.
 | I want to… | Read |
 |---|---|
 | Try the modem without a phone line | [First call](getting-started.md) or [CLI commands](cli.md) |
+| Run a bulletin board with multiple callers | [Dial the Go BBS](bbs.md) · [Keep posts across restarts](bbs.md#keep-posts-and-configure-the-lines) |
 | Accept several calls on one SIP port | [Concurrent Go listener](sip.md#listen-for-concurrent-calls-in-go) · [Route incoming offers](sip.md#choose-the-call-type) |
 | Answer callers that use different modem standards | [V.8 and legacy detection](modem.md#v8-data-calls) · [Fixed profiles](modem.md#standards-and-channels) |
 | Run a modem on a small computer | [Raspberry Pi 4 setup](raspberry-pi.md) and [CPU and memory guide](performance.md) |

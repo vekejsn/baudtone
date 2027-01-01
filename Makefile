@@ -14,7 +14,7 @@ docs:
 	mkdir -p build
 	cd docs && pandoc --from=gfm --to=html5 --file-scope --section-divs \
 		--toc --toc-depth=1 --embed-resources --template=manual.html --lua-filter=manual.lua \
-		README.md getting-started.md cli.md raspberry-pi.md hayes.md sip.md \
+		README.md getting-started.md cli.md raspberry-pi.md hayes.md sip.md bbs.md \
 		modem.md go.md c.md cpp.md python.md rust.md fax.md fax-api.md \
 		performance.md verification.md -o ../build/baudtone.html
 docs-all: docs
