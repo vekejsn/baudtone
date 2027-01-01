@@ -95,3 +95,49 @@ func TestNoResponse(t *testing.T) {
 		}
 	}
 }
+
+// Two frames are in flight. The second keeps arriving behind a gap, so
+// the receiver must discard it even when its FCS is good.
+func TestRetryBudgetFollowsGap(t *testing.T) {
+	for _, permanent := range []bool{false, true} {
+		a, b := v42.New(true, false), v42.New(false, false)
+		a.Start(2400)
+		b.Start(2400)
+		src := bytes.Repeat([]byte("abcd"), 64)
+		left := src
+		get := func(dst []byte) int {
+			n := copy(dst, left)
+			left = left[n:]
+			return n
+		}
+		var got []byte
+		var buf [128]byte
+		var frame uint64
+		age := 0
+		for tick := 0; tick < 100000 && a.Err() == nil; tick++ {
+			x, y := a.NextBit(get), b.NextBit(nil)
+			if n := a.Stats().TxFrames; n != frame {
+				frame, age = n, 0
+			}
+			// Damage the first frame five times, then the second once.
+			// With a permanent gap, the sender must still give up.
+			if age == 87 && (frame%2 == 1 && (permanent || frame < 11) || frame == 12) {
+				x ^= 1
+			}
+			age++
+			b.ReceiveBit(x)
+			a.ReceiveBit(y)
+			got = append(got, buf[:b.Read(buf[:])]...)
+			if len(left) == 0 && a.Idle() {
+				break
+			}
+		}
+		if permanent {
+			if a.Err() != v42.ErrTimeout || len(got) != 0 || frame != 12 {
+				t.Fatalf("permanent gap: %v, %d bytes, %d frames", a.Err(), len(got), frame)
+			}
+		} else if a.Err() != nil || !a.Idle() || !bytes.Equal(got, src) {
+			t.Fatalf("moving gap: %v, %d bytes, %d frames", a.Err(), len(got), frame)
+		}
+	}
+}

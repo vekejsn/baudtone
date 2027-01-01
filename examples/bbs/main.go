@@ -28,6 +28,35 @@ func main() {
 	}
 }
 
+// V.8 selects a family. The data modem then negotiates a rate up to the
+// selected profile's ceiling. Keep V.22bis available for legacy callers.
+func modemConfig(rate int, fixed bool, loss time.Duration) (bt.Config, error) {
+	cfg := bt.Config{Standard: bt.Auto, Link: bt.V42bis, Carrier: bt.CarrierConfig{Loss: loss}}
+	if loss <= 0 || loss > time.Hour {
+		return bt.Config{}, errors.New("-carrier-loss must be positive and at most 1h")
+	}
+	profiles := map[int][]bt.Standard{
+		1200:  {bt.V22},
+		2400:  {bt.V22bis},
+		4800:  {bt.V32bisAt4800, bt.V22bis},
+		7200:  {bt.V32bisAt7200, bt.V22bis},
+		9600:  {bt.V32bisAt9600, bt.V22bis},
+		12000: {bt.V32bisAt12000, bt.V22bis},
+		14400: {bt.V32bis, bt.V22bis},
+	}
+	cfg.Standards = profiles[rate]
+	if cfg.Standards == nil {
+		return bt.Config{}, errors.New("-max-rate must be 1200, 2400, 4800, 7200, 9600, 12000 or 14400")
+	}
+	if fixed {
+		if rate < 2400 {
+			return bt.Config{}, errors.New("-v22bis requires -max-rate of at least 2400")
+		}
+		cfg.Standard, cfg.Standards = bt.V22bis, nil
+	}
+	return cfg, nil
+}
+
 func run(args []string) error {
 	if len(args) == 0 || (args[0] != "serve" && args[0] != "dial") {
 		return errors.New("usage: go run ./examples/bbs serve|dial [-h]")
@@ -37,7 +66,10 @@ func run(args []string) error {
 	var bind, file, to string
 	var limit int
 	var idle time.Duration
-	var legacy bool
+	rate := fs.Int("max-rate", 14400, "maximum modem rate in bit/s (1200, 2400, 4800, 7200, 9600, 12000, 14400)")
+	fixed := fs.Bool("v22bis", false, "use fixed V.22bis instead of V.8")
+	jitter := fs.Duration("jitter-buffer", 100*time.Millisecond, "RTP playout delay (0 disables timed playout, maximum 200ms)")
+	loss := fs.Duration("carrier-loss", 250*time.Millisecond, "time below the carrier threshold before disconnecting")
 	if server {
 		fs.StringVar(&bind, "bind", "127.0.0.1:15070", "local SIP IP:port")
 		fs.IntVar(&limit, "max-calls", 0, "calls including training (0 = unlimited)")
@@ -46,24 +78,29 @@ func run(args []string) error {
 	} else {
 		fs.StringVar(&bind, "bind", "127.0.0.1:0", "local SIP IP:port")
 		fs.StringVar(&to, "to", "sip:bbs@127.0.0.1:15070", "board SIP URI")
-		fs.BoolVar(&legacy, "v22bis", false, "call with fixed V.22bis instead of V.8")
 	}
 	fs.Parse(args[1:])
 	if fs.NArg() != 0 || limit < 0 || (server && idle <= 0) {
 		return errors.New("expected flags only, a nonnegative call limit and a positive idle timeout")
 	}
+	cfg, err := modemConfig(*rate, *fixed, *loss)
+	if err != nil {
+		return err
+	}
+	if *jitter < 0 || *jitter > 200*time.Millisecond {
+		return errors.New("-jitter-buffer must be between 0 and 200ms")
+	}
 	addr, err := netip.ParseAddrPort(bind)
 	if err != nil || (server && addr.Port() == 0) {
 		return fmt.Errorf("invalid SIP bind address %q", bind)
 	}
-	phone, err := sip.New(sip.Config{BindHost: addr.Addr().String(), BindPort: int(addr.Port())})
+	phone, err := sip.New(sip.Config{BindHost: addr.Addr().String(), BindPort: int(addr.Port()), JitterBuffer: *jitter})
 	if err != nil {
 		return err
 	}
 	defer phone.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	cfg := bt.Config{Standard: bt.Auto, Link: bt.V42bis}
 	if server {
 		b, err := openBoard(file)
 		if err != nil {
@@ -71,9 +108,6 @@ func run(args []string) error {
 		}
 		log.Printf("BaudTone BBS listening on sip:bbs@%s", addr)
 		return b.serve(ctx, phone, cfg, limit, idle)
-	}
-	if legacy {
-		cfg.Standard = bt.V22bis
 	}
 	log.Printf("Dialing %s ...", to)
 	setup, cancel := context.WithTimeout(ctx, 30*time.Second)

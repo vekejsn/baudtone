@@ -66,7 +66,7 @@ another caller can't use `alice`. Anyone can reuse the handle after logout.
 | `R 12` | Look up post 12 by number. |
 | `P hello` or `post hello` | Publish up to 240 printable ASCII characters. |
 | `W` or `who` | List signed-in callers. |
-| `S` or `stats` | Show the profile, line rates, RTP codec, link settings and error counters. |
+| `S` or `stats` | Show the profile, rates, codec, LAPM retries, RTP counters, missing audio, jitter and clock drift. |
 | `?` or `help` | Repeat the menu. |
 | `Q` or `quit` | Receive a goodbye and hang up. |
 
@@ -104,11 +104,38 @@ and be writable. A failed save leaves the previous board visible.
 | `serve -bind` | `127.0.0.1:15070` | Local SIP signaling address. |
 | `dial -bind` | `127.0.0.1:0` | Caller address. Port zero picks a free port. |
 | `dial -to` | `sip:bbs@127.0.0.1:15070` | Destination SIP URI. |
-| `dial -v22bis` | Off | Skip V.8 on this caller to test legacy fallback. |
+| `-max-rate` | `14400` | Cap automatic negotiation at 1200, 2400, 4800, 7200, 9600, 12000 or 14400 bit/s. |
+| `-v22bis` | Off | Skip V.8 and start V.22bis training directly. Incompatible with a 1200 bit/s cap. |
+| `-jitter-buffer` | `100ms` | Local RTP playout delay, up to 200 ms. Zero disables timed playout and gap filling. |
+| `-carrier-loss` | `250ms` | How long received power can stay below the carrier threshold before disconnecting. |
 
 For a LAN call, bind each side to its own reachable interface IP and
 put the server's address in `-to`. Allow the [RTP media ports](sip.md#configure-the-endpoint)
 as well as signaling. Anyone who can reach the board can read and post.
+
+## Call through an analog telephone adapter
+
+Start with G.711 (PCMA or PCMU), 20 ms packets and a physical modem
+that supports V.42 LAPM. Disable silence suppression and call waiting on
+the adapter. Replace the example address with the server's reachable IP:
+
+```sh
+go run ./examples/bbs serve -bind 192.168.1.100:15070 -max-rate 2400 \
+  -jitter-buffer 100ms -carrier-loss 250ms -max-calls 8
+```
+
+`-max-rate 2400` lets V.8 and legacy V.22bis callers share the board.
+Use `-v22bis` instead to test direct training. The four line options
+work on both `serve` and `dial`. Each receiver has its own timers. The
+server can't extend a physical modem's carrier-loss timer.
+
+Check `stats` during a transfer. If late packets and missing audio rise
+together, try a longer jitter buffer. This adds delay and only helps
+packets that eventually arrive. The carrier-loss timer lets LAPM retry
+after a short silence, at the cost of slower detection of a lost signal.
+To compare with the original BBS timings, use
+`-jitter-buffer 0 -carrier-loss 60ms`. See the
+[simulated line and RTP tests](verification.md#modem-and-rtp-scenarios).
 
 ## Adapt the example
 

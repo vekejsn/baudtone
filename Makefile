@@ -3,7 +3,7 @@ ifeq ($(shell uname -s),Darwin)
 LIB = build/libbaudtone.dylib
 endif
 
-.PHONY: all cli docs docs-tools docs-api docs-all shared static check check-rust check-pbx interop interop-dmodem soak soak-dmodem endurance candidate clean
+.PHONY: all cli docs docs-tools docs-api docs-all shared static check check-rust check-pbx interop interop-dmodem scenarios soak soak-dmodem endurance candidate clean
 all: cli shared
 cli:
 	go build -o build/baudtone ./cmd/baudtone
@@ -50,6 +50,9 @@ check-rust:
 	cargo run --manifest-path bindings/rust/Cargo.toml --example loopback
 check-pbx:
 	sh tests/pbx/run.sh
+scenarios:
+	go test -tags scenarios -count=1 -run Scenarios -v ./tests ./sip
+
 endurance:
 	go test -tags 'soak endurance' -timeout 1h -count=1 -run Endurance -v ./tests
 interop: shared

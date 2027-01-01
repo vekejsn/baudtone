@@ -214,6 +214,35 @@ The test compares ten packets against the expected PCMU round trip and
 hangs up. Set `BAUDTONE_SIPP_BIND` to the local interface IP for a remote
 server. Without `BAUDTONE_SIPP_URI`, the test skips.
 
+## Modem and RTP scenarios
+
+Run `make scenarios` for both sweeps. To repeat just one line profile:
+
+```sh
+go test -tags scenarios -count=1 -v -run '^TestLineScenarios$/^loss-0[.]5%$/^v22bis$' ./tests
+```
+
+The [line sweep](../tests/scenarios_test.go) starts with two BaudTone
+modems, band-limited PCMA, 60 ms one-way delay, 30 dB SNR and 40 ppm
+clock drift. It varies the modem profile, error correction, codec, delay,
+noise, drift, echo and loss. Random loss affects 20 ms blocks independently
+in each direction. The outage cases silence both directions once, ten
+seconds into the call. Compare `outage-200ms` (60 ms carrier-loss timer)
+with `outage-200ms-extended` (250 ms on both receivers, as in the BBS).
+
+`exact` counts calls that delivered both random payloads byte for byte
+(30 trials of 8 KiB each way, or 10 of 128 KiB for `long`).
+`failedAfterData` counts failures where either receiver delivered at least
+one byte. Median simulated duration, total retransmissions and caller
+transmit rates cover exact calls only. Some stress cases deliberately
+lose every call. Check the counts even when the suite passes.
+
+The separate [RTP sweep](../sip/scenarios_test.go) replays the same ten
+minutes of PCMA packets at four playout delays. It adds 0–10 ms of arrival
+variation, with an extra 40 ms on 120 packets and 80 ms on 30 others.
+All packets arrive, so gaps measure late delivery alone. Neither sweep
+exercises a physical modem or an ATA.
+
 ## Long transfers
 
 ```sh

@@ -54,8 +54,8 @@ type Stats struct {
 }
 
 type slot struct {
-	payload     [maxInfo]byte
-	n, attempts int
+	payload [maxInfo]byte
+	n       int
 }
 
 type transmitter struct {
@@ -80,7 +80,7 @@ type Link struct {
 	tx                           transmitter
 	rx                           hdlc.Receiver
 	clock, deadline              uint64
-	retries                      int
+	retries, headRetries         int
 	params                       parameters
 	reply, replyPF               byte
 	ack, final, reject, rejected bool
@@ -256,6 +256,17 @@ func (l *Link) schedule(source func([]byte) int) {
 	}
 	count := int((l.vs - l.va) & 127)
 	if l.replaying {
+		// Go-back-N also replays frames behind the gap. The receiver
+		// discards those until the gap closes, so charge only retries
+		// of the oldest unacknowledged frame against the retry limit.
+		if l.resend == l.va {
+			if l.headRetries >= maxRetries {
+				l.err = ErrTimeout
+				return
+			}
+			l.headRetries++
+		}
+		l.stats.Retransmissions++
 		l.sendI(l.resend, &l.slots[(l.head+int((l.resend-l.va)&127))%window])
 		l.resend = (l.resend + 1) & 127
 		l.replaying = l.resend != l.vs
@@ -283,7 +294,6 @@ func (l *Link) schedule(source func([]byte) int) {
 		return
 	}
 	l.stats.TxOctets += uint64(s.n)
-	s.attempts = 0
 	l.sendI(l.vs, s)
 	l.vs = (l.vs + 1) & 127
 }
@@ -308,14 +318,6 @@ func (l *Link) sendS(address, bit byte) {
 }
 
 func (l *Link) sendI(seq byte, s *slot) {
-	if s.attempts > maxRetries {
-		l.err = ErrTimeout
-		return
-	}
-	if s.attempts != 0 {
-		l.stats.Retransmissions++
-	}
-	s.attempts++
 	l.stats.TxFrames++
 	var buf [maxInfo + 3]byte
 	buf[0], buf[1], buf[2] = l.cmd, seq<<1, l.vr<<1
@@ -403,6 +405,7 @@ func (l *Link) acknowledge(nr byte) bool {
 		}
 		l.head = (l.head + int(advance)) % window
 		l.va = nr
+		l.headRetries = 0
 		if l.va == l.vs {
 			l.replaying = false
 		}

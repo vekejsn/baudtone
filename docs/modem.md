@@ -283,6 +283,9 @@ establishment, a 16-bit FCS, modulo-128 numbering and a 15-frame window.
 Each information frame carries up to 128 octets. RR/RNR controls flow;
 REJ or timer expiry triggers retransmission. The sender retains encoded
 frames so retries don't advance the compression dictionary twice.
+The sender allows five retries of the oldest unacknowledged frame.
+It also replays later frames behind that gap. Those replays count in
+`Link.Retransmissions` without using up the later frames' retry budgets.
 Selective reject, mid-call link resets and graceful DISC initiation fall
 outside this profile.
 

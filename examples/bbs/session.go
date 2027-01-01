@@ -104,8 +104,13 @@ func (b *board) session(ctx context.Context, call *stream.Conn, idle time.Durati
 			reply = b.who()
 		case "s", "stats":
 			s := call.Stats()
-			reply = fmt.Sprintf("%s\r\nRetransmissions: %d, bad frames: %d, retrains: %d",
-				lineInfo(call), s.Link.Retransmissions, s.Link.BadFrames, s.Retrains)
+			rtp := call.RTPStats()
+			reply = fmt.Sprintf("%s\r\nRetransmissions: %d, bad frames: %d, retrains: %d\r\n"+
+				"RTP RX: %d, late: %d, reordered: %d, dropped: %d\r\n"+
+				"Missing audio: %.3f ms, jitter: %.3f ms, clock drift: %.1f ppm",
+				lineInfo(call), s.Link.Retransmissions, s.Link.BadFrames, s.Retrains,
+				rtp.Received, rtp.Late, rtp.Reordered, rtp.Dropped,
+				float64(rtp.MissingSamples)/8, float64(rtp.Jitter)/float64(time.Millisecond), rtp.ClockDriftPPM)
 		case "r", "read":
 			reply = b.read(arg)
 		case "p", "post":
