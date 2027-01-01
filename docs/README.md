@@ -40,6 +40,7 @@ before pickup.
 |---|---|---|---|---|---|
 | PCM ↔ serial bytes | `Modem` | `bt_create` | `Modem` | `Modem` | `Modem` |
 | [Automatic selection](modem.md#v8-data-calls) | `bt.Auto`, optional `Config.Standards` | `BT_AUTO` | `BT_AUTO` | `bt.AUTO` | `Standard::Auto` |
+| [Rate cap and carrier-loss timer](modem.md#configuration-by-language) | `SetMaxRate`, `Carrier.Loss` | `bt_line_options_t` with `_ex` | `bt_line_options_t` last argument | `max_rate=`, `carrier_loss_ms=` | `Config.max_rate`, `Config.carrier_loss_ms` |
 | [LAPM and compression](modem.md#v42-and-v42bis) | `Config.Link` | `bt_create_link`, `bt_dial_link`, `bt_accept_link` | `link` argument | `link=` | `Config.link` |
 | Raw bits and events | `WriteBits`, `ReadEvents` | `bt_write_bits`, `bt_next_event` | C API via `native_handle()` | `raw_bits=True`, `events()` | `raw_bits: true`, `next_event()` |
 | In-band DTMF | `dtmf` | `bt_dtmf_*` | `DTMF` | `DTMF` | `Dtmf` |

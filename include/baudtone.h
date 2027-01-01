@@ -51,6 +51,19 @@ typedef struct {
     uint32_t wait_carrier, immediate, lead_ms, timeout_ms, delay_ms, answer_tone_ms;
     double tx_level_dbm0, threshold_dbm0;
 } bt_config_t;
+/** Optional per-line settings for the _ex constructors. NULL or zero fields
+ * keep the ABI v1 defaults. The options are copied during setup.
+ */
+typedef struct {
+    /** BT_AUTO only: 1200, 2400, 4800, 7200, 9600, 12000 or 14400 bit/s.
+     * Zero leaves the profile unchanged. Lower families remain available.
+     */
+    uint32_t max_rate;
+    /** Time below the carrier threshold before disconnect, 1–3600000 ms.
+     * Zero selects the library default of 60 ms.
+     */
+    uint32_t carrier_loss_ms;
+} bt_line_options_t;
 /** PCM counters and receiver measurements since creation or reset. */
 typedef struct {
     uint64_t rx_bytes, tx_bytes, rx_bits, tx_bits, rx_samples, tx_samples;
@@ -87,8 +100,14 @@ int32_t bt_create(const bt_config_t *config, bt_handle_t *out);
  * LAPM needs duplex 8N1 byte mode. Optionally add BT_AUTO_RETRAIN.
  */
 int32_t bt_create_link(const bt_config_t *config, uint32_t link, bt_handle_t *out);
+/** Like bt_create_link() with optional rate and carrier-loss settings. */
+int32_t bt_create_ex(const bt_config_t *config, uint32_t link,
+                     const bt_line_options_t *options, bt_handle_t *out);
 /** One-way recordings: skip the DPSK exchange but retain lead_ms of marks. */
 int32_t bt_create_simplex(const bt_config_t *config, bt_handle_t *out);
+/** Like bt_create_simplex() with a carrier-loss timer. Leave max_rate zero. */
+int32_t bt_create_simplex_ex(const bt_config_t *config, const bt_line_options_t *options,
+                             bt_handle_t *out);
 /** Close any owned handle. Drain queued call data first if delivery matters. */
 int32_t bt_destroy(bt_handle_t modem);
 /** Return to idle with the same configuration. Discard all queues and counters. */
@@ -187,6 +206,13 @@ int32_t bt_dial_link(bt_handle_t phone, const char *uri, const bt_config_t *conf
 /** Like bt_accept() with the link flags of bt_create_link(). Wait for link setup too. */
 int32_t bt_accept_link(bt_handle_t phone, const bt_config_t *config,
                        uint32_t link, uint32_t timeout_ms, bt_handle_t *out);
+/** Like bt_dial_link() with per-call rate and carrier-loss settings. */
+int32_t bt_dial_ex(bt_handle_t phone, const char *uri, const bt_config_t *config,
+                   uint32_t link, const bt_line_options_t *options, uint32_t timeout_ms,
+                   bt_handle_t *out);
+/** Like bt_accept_link() with per-call rate and carrier-loss settings. */
+int32_t bt_accept_ex(bt_handle_t phone, const bt_config_t *config, uint32_t link,
+                     const bt_line_options_t *options, uint32_t timeout_ms, bt_handle_t *out);
 /** Set a deadline relative to now for pending and future reads and writes. Zero clears it. */
 int32_t bt_call_deadline(bt_handle_t call, uint32_t timeout_ms);
 /** Wait for PCM delivery and, with LAPM, peer link acknowledgment. */

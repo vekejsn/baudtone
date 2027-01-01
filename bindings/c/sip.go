@@ -142,12 +142,12 @@ func bt_call_codec(h C.bt_handle_t, dst *C.char, capacity C.int32_t) C.int32_t {
 	return C.BT_OK
 }
 
-func call(h C.bt_handle_t, uri *C.char, c *C.bt_config_t, link, timeout C.uint32_t, out *C.bt_handle_t) C.int32_t {
+func call(h C.bt_handle_t, uri *C.char, c *C.bt_config_t, link C.uint32_t, options *C.bt_line_options_t, timeout C.uint32_t, out *C.bt_handle_t) C.int32_t {
 	p := get[*sip.Phone](h)
 	if p == nil {
 		return C.BT_BAD_HANDLE
 	}
-	cfg, err := lineConfig(c, link)
+	cfg, err := lineConfig(c, link, options)
 	if out == nil || err != nil {
 		return C.BT_INVALID
 	}
@@ -168,25 +168,35 @@ func call(h C.bt_handle_t, uri *C.char, c *C.bt_config_t, link, timeout C.uint32
 
 //export bt_accept
 func bt_accept(h C.bt_handle_t, c *C.bt_config_t, timeout C.uint32_t, out *C.bt_handle_t) C.int32_t {
-	return call(h, nil, c, 0, timeout, out)
+	return bt_accept_ex(h, c, 0, nil, timeout, out)
 }
 
 //export bt_accept_link
 func bt_accept_link(h C.bt_handle_t, c *C.bt_config_t, link, timeout C.uint32_t, out *C.bt_handle_t) C.int32_t {
-	return call(h, nil, c, link, timeout, out)
+	return bt_accept_ex(h, c, link, nil, timeout, out)
+}
+
+//export bt_accept_ex
+func bt_accept_ex(h C.bt_handle_t, c *C.bt_config_t, link C.uint32_t, options *C.bt_line_options_t, timeout C.uint32_t, out *C.bt_handle_t) C.int32_t {
+	return call(h, nil, c, link, options, timeout, out)
 }
 
 //export bt_dial
 func bt_dial(h C.bt_handle_t, uri *C.char, c *C.bt_config_t, timeout C.uint32_t, out *C.bt_handle_t) C.int32_t {
-	return bt_dial_link(h, uri, c, 0, timeout, out)
+	return bt_dial_ex(h, uri, c, 0, nil, timeout, out)
 }
 
 //export bt_dial_link
 func bt_dial_link(h C.bt_handle_t, uri *C.char, c *C.bt_config_t, link, timeout C.uint32_t, out *C.bt_handle_t) C.int32_t {
+	return bt_dial_ex(h, uri, c, link, nil, timeout, out)
+}
+
+//export bt_dial_ex
+func bt_dial_ex(h C.bt_handle_t, uri *C.char, c *C.bt_config_t, link C.uint32_t, options *C.bt_line_options_t, timeout C.uint32_t, out *C.bt_handle_t) C.int32_t {
 	if uri == nil {
 		return C.BT_INVALID
 	}
-	return call(h, uri, c, link, timeout, out)
+	return call(h, uri, c, link, options, timeout, out)
 }
 
 func callContext(timeout C.uint32_t) (context.Context, context.CancelFunc) {

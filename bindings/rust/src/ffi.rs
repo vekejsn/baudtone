@@ -25,6 +25,12 @@ pub struct Config {
     pub threshold_dbm0: f64,
 }
 
+#[repr(C)]
+pub struct LineOptions {
+    pub max_rate: u32,
+    pub carrier_loss_ms: u32,
+}
+
 /// Cumulative PCM counters and receiver measurements.
 #[derive(Debug, Default, Clone, Copy)]
 #[repr(C)]
@@ -86,8 +92,17 @@ pub struct RtpStats {
 
 extern "C" {
     pub fn bt_abi_version() -> u32;
-    pub fn bt_create_link(config: *const Config, link: u32, out: *mut u64) -> i32;
-    pub fn bt_create_simplex(config: *const Config, out: *mut u64) -> i32;
+    pub fn bt_create_ex(
+        config: *const Config,
+        link: u32,
+        options: *const LineOptions,
+        out: *mut u64,
+    ) -> i32;
+    pub fn bt_create_simplex_ex(
+        config: *const Config,
+        options: *const LineOptions,
+        out: *mut u64,
+    ) -> i32;
     pub fn bt_destroy(h: u64) -> i32;
     pub fn bt_reset(h: u64) -> i32;
     pub fn bt_start(h: u64) -> i32;
@@ -141,15 +156,23 @@ extern "C" {
     pub fn bt_registration_done(h: u64) -> i32;
     pub fn bt_call_rtp_stats(h: u64, out: *mut RtpStats) -> i32;
     pub fn bt_call_renegotiate(h: u64, codec: *const c_char, ms: u32) -> i32;
-    pub fn bt_dial_link(
+    pub fn bt_dial_ex(
         h: u64,
         uri: *const c_char,
         config: *const Config,
         link: u32,
+        options: *const LineOptions,
         ms: u32,
         out: *mut u64,
     ) -> i32;
-    pub fn bt_accept_link(h: u64, config: *const Config, link: u32, ms: u32, out: *mut u64) -> i32;
+    pub fn bt_accept_ex(
+        h: u64,
+        config: *const Config,
+        link: u32,
+        options: *const LineOptions,
+        ms: u32,
+        out: *mut u64,
+    ) -> i32;
     pub fn bt_call_deadline(h: u64, ms: u32) -> i32;
     pub fn bt_call_drain(h: u64, ms: u32) -> i32;
     pub fn bt_call_send_dtmf(h: u64, keys: *const c_char, count: i32, ms: u32) -> i32;

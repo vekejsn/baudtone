@@ -28,6 +28,52 @@ def local_call(standard, timeout_ms, *, mulaw=False, link=bt.LINK_OFF, codecs=No
 
 
 class ModemTest(unittest.TestCase):
+    def test_auto_cap_and_carrier_loss(self):
+        # A fixed caller must still train through the capped Auto offer.
+        with bt.Modem(bt.V22BIS, link=bt.V42BIS) as a, \
+             bt.Modem(bt.AUTO, bt.ANSWER, link=bt.V42BIS, max_rate=2400,
+                      carrier_loss_ms=250) as b:
+            for _ in range(750):
+                x, y = a.transmit(160), b.transmit(160)
+                a.receive(y)
+                b.receive(x)
+                if a.carrier and b.carrier:
+                    break
+            self.assertTrue(a.carrier and b.carrier)
+            self.assertEqual((a.tx_bit_rate, b.rx_bit_rate), (2400, 2400))
+            b.receive([0] * 1600)  # 200 ms
+            self.assertTrue(b.carrier)
+            with self.assertRaises(OSError) as lost:
+                b.receive([0] * 2400)
+            self.assertEqual(lost.exception.errno, -3)
+            with self.assertRaises(OSError) as default_loss:
+                a.receive([0] * 1600)
+            self.assertEqual(default_loss.exception.errno, -3)
+
+    def test_line_option_validation(self):
+        for standard, options in [
+            (bt.V22BIS, dict(max_rate=2400)),
+            (bt.AUTO, dict(max_rate=3200)),
+            (bt.AUTO, dict(max_rate=2400, auto_retrain=True)),
+            (bt.V21, dict(carrier_loss_ms=3600001)),
+            (bt.V21, dict(simplex=True, carrier_loss_ms=3600001)),
+        ]:
+            with self.subTest(options=options), self.assertRaises(OSError) as invalid:
+                bt.Modem(standard, **options)
+            self.assertEqual(invalid.exception.errno, -1)
+        with self.assertRaises(ValueError):
+            bt.Modem(bt.AUTO, max_rate=2**32 + 2400)
+
+    def test_capped_sip_answer(self):
+        port = local_port()
+        with bt.SIP(port=port, jitter_ms=100) as server, bt.SIP() as client, \
+                ThreadPoolExecutor(max_workers=1) as pool:
+            incoming = pool.submit(server.accept, bt.AUTO, 15000, link=bt.V42BIS,
+                                   max_rate=2400, carrier_loss_ms=250)
+            with client.dial(f"sip:test@127.0.0.1:{port}", bt.AUTO, 15000,
+                             link=bt.V42BIS) as a, incoming.result() as b:
+                self.assertEqual((a.tx_bit_rate, b.rx_bit_rate), (2400, 2400))
+
     def test_call_keeps_phone_alive(self):
         port = local_port()
         with ThreadPoolExecutor(max_workers=1) as pool:

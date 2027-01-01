@@ -96,16 +96,20 @@ Keep the `SIP` object alive longer than the registration and calls.
 For example, with `ip`, `user`, `password` and `uri` supplied by the application:
 
 ```cpp
-baudtone::SIP phone(baudtone::SIP::Codecs{"PCMA,PCMU", 40}, ip, 0, user, password);
+baudtone::SIP phone(baudtone::SIP::Codecs{"PCMA,PCMU", 100}, ip, 0, user, password);
 auto reg = phone.register_contact(uri, 3600, 30);
 auto cfg = bt_default_config();
-cfg.standard = BT_V32BIS;
-auto call = phone.accept(cfg, BT_V42BIS | BT_AUTO_RETRAIN, 30000);
+cfg.standard = BT_AUTO;
+bt_line_options_t line{2400, 250}; // max_rate (bit/s), carrier_loss_ms
+auto call = phone.accept(cfg, BT_V42BIS, 30000, line);
 call.deadline(10000);
 auto stats = call.rtp_stats();
 ```
 
-Use `phone.dial(destination, cfg, flags, 30000)` for outgoing calls.
+Use `phone.dial(destination, cfg, BT_V42BIS, 30000, line)` for outgoing
+calls or `baudtone::Modem modem(cfg, false, BT_V42BIS, line)` for PCM.
+Omit `line` for library defaults. Only `BT_AUTO` accepts a nonzero
+[rate cap](modem.md#v8-data-calls).
 Call `drain()` after the last write. `reg.done()` reports termination;
 `reg.close()` explicitly checks for registration errors.
 For TIFF documents use the [C++ fax methods](fax-api.md#c14) directly.

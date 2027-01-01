@@ -61,12 +61,13 @@ public:
 class Modem : public Line {
 public:
     /// Start from bt_default_config(). Set standard to BT_AUTO for V.8.
+    /// Pass bt_line_options_t{2400, 250} to cap Auto at 2400 bit/s and allow 250 ms carrier loss.
     /// Simplex recordings require a fixed recording profile and no link flags.
     explicit Modem(bt_config_t config = bt_default_config(), bool simplex = false,
-                   uint32_t link = BT_LINK_OFF) {
+                   uint32_t link = BT_LINK_OFF, bt_line_options_t options = {}) {
         if (simplex && link) throw std::invalid_argument("LAPM needs full duplex");
-        check(simplex ? bt_create_simplex(&config, &handle_) :
-                        bt_create_link(&config, link, &handle_));
+        check(simplex ? bt_create_simplex_ex(&config, &options, &handle_) :
+                        bt_create_ex(&config, link, &options, &handle_));
     }
     /// Decode n signed mono samples.
     void receive(const int16_t *p, int32_t n) { check(bt_receive(handle_, p, n)); }
@@ -151,16 +152,19 @@ public:
         return r;
     }
     /// Dial a SIP URI. The timeout covers signaling, training and link setup.
+    /// Set max_rate (BT_AUTO only) and carrier_loss_ms in the final options argument.
     Call dial(const std::string& uri, bt_config_t config = bt_default_config(),
-              uint32_t link = BT_LINK_OFF, uint32_t ms = 30000) {
+              uint32_t link = BT_LINK_OFF, uint32_t ms = 30000, bt_line_options_t options = {}) {
         Call c;
-        check(bt_dial_link(handle_, text(uri), &config, link, ms, &c.handle_));
+        check(bt_dial_ex(handle_, text(uri), &config, link, &options, ms, &c.handle_));
         return c;
     }
     /// Wait for one incoming call and training. The role is set automatically.
-    Call accept(bt_config_t config = bt_default_config(), uint32_t link = BT_LINK_OFF, uint32_t ms = 0) {
+    /// Line options apply only to this call, as for dial().
+    Call accept(bt_config_t config = bt_default_config(), uint32_t link = BT_LINK_OFF,
+                uint32_t ms = 0, bt_line_options_t options = {}) {
         Call c;
-        check(bt_accept_link(handle_, &config, link, ms, &c.handle_));
+        check(bt_accept_ex(handle_, &config, link, &options, ms, &c.handle_));
         return c;
     }
     /// Send a TIFF over G.711 and wait for confirmation. Timeout covers the whole call.

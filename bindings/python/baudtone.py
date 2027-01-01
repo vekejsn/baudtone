@@ -38,6 +38,13 @@ class _Config(c.Structure):
     ).split()] + [("tx_level_dbm0", c.c_double), ("threshold_dbm0", c.c_double)]
 
 
+class _LineOptions(c.Structure):
+    _fields_ = [("max_rate", _u), ("carrier_loss_ms", _u)]
+
+    def __init__(self, max_rate, carrier_loss_ms):
+        super().__init__(_size(max_rate), _size(carrier_loss_ms))
+
+
 class Stats(c.Structure):
     """PCM counts, receive errors and signal measurements since the last reset."""
     _fields_ = [(k, _h) for k in (
@@ -77,8 +84,8 @@ def _bind(name, args, result=_i):
 if _bind("abi_version", [], _u)() != 1:
     raise ImportError("incompatible BaudTone ABI")
 _default = _bind("default_config", [], _Config)
-_create_link = _bind("create_link", [c.POINTER(_Config), _u, c.POINTER(_h)])
-_simplex = _bind("create_simplex", [c.POINTER(_Config), c.POINTER(_h)])
+_create = _bind("create_ex", [c.POINTER(_Config), _u, c.POINTER(_LineOptions), c.POINTER(_h)])
+_simplex = _bind("create_simplex_ex", [c.POINTER(_Config), c.POINTER(_LineOptions), c.POINTER(_h)])
 for _key in ("destroy", "reset", "start", "hangup", "carrier", "state", "rx_bit_rate", "tx_bit_rate"):
     _bind(_key, [_h])
 for _key in ("receive", "transmit", "read", "write", "read_bits", "write_bits"):
@@ -98,8 +105,8 @@ _bind("fax_send", [_h, c.c_char_p, c.c_char_p, _u])
 _bind("fax_receive", [_h, c.c_char_p, _u])
 _bind("fax_send_t38", [_h, c.c_char_p, c.c_char_p, _u])
 _bind("fax_receive_t38", [_h, c.c_char_p, _u])
-_bind("dial_link", [_h, c.c_char_p, c.POINTER(_Config), _u, _u, c.POINTER(_h)])
-_bind("accept_link", [_h, c.POINTER(_Config), _u, _u, c.POINTER(_h)])
+_bind("dial_ex", [_h, c.c_char_p, c.POINTER(_Config), _u, c.POINTER(_LineOptions), _u, c.POINTER(_h)])
+_bind("accept_ex", [_h, c.POINTER(_Config), _u, c.POINTER(_LineOptions), _u, c.POINTER(_h)])
 _bind("dtmf_create", [_u, _u, _u, c.c_double, c.POINTER(_h)])
 _bind("dtmf_queue", [_h, c.c_char_p, _i])
 _bind("dtmf_generate", [_h, _p, _i])
@@ -243,20 +250,26 @@ class Modem(_Line):
 
     `link=V42` requires LAPM. `V42BIS` also offers compression. Both require
     8N1 byte mode. `auto_retrain=True` enables V.32bis retraining.
+    For `AUTO`, `max_rate` caps negotiation at 1200, 2400, 4800, 7200,
+    9600, 12000 or 14400 bit/s. Zero keeps the default offer.
+    `carrier_loss_ms` sets the local carrier-loss timer (1–3600000 ms,
+    zero selects 60 ms). These options also apply to `SIP.dial` and `SIP.accept`.
     Other options: `reverse_channels` (V.23), `wait_carrier`, `immediate`,
     `lead_ms`, `timeout_ms`, `delay_ms`, `answer_tone_ms`, `tx_level_dbm0`
     and `threshold_dbm0`.
     """
     def __init__(self, standard=V21, role=ORIGINATE, sample_rate=8000, serial="8N1",
-                 simplex=False, link=LINK_OFF, auto_retrain=False, **options):
+                 simplex=False, link=LINK_OFF, auto_retrain=False, *,
+                 max_rate=0, carrier_loss_ms=0, **options):
         cfg = _config(standard, role, sample_rate, serial, **options)
+        line = _LineOptions(max_rate, carrier_loss_ms)
         handle = _h()
         if simplex:
             if link or auto_retrain:
                 raise ValueError("LAPM and retraining need full duplex")
-            _check(_simplex(c.byref(cfg), c.byref(handle)))
+            _check(_simplex(c.byref(cfg), c.byref(line), c.byref(handle)))
         else:
-            _check(_create_link(c.byref(cfg), _link(link, auto_retrain), c.byref(handle)))
+            _check(_create(c.byref(cfg), _link(link, auto_retrain), c.byref(line), c.byref(handle)))
         super().__init__(handle)
         self._raw = bool(cfg.raw_bits)
 
@@ -413,11 +426,16 @@ class SIP(_Resource):
                                 _size(timeout_ms), c.byref(handle)))
         return Registration(handle, self)
 
-    def dial(self, uri, standard=V21, timeout_ms=30000, link=LINK_OFF, auto_retrain=False, **options):
-        """Dial a SIP URI and return a trained `Call`. The timeout covers setup, not stream I/O."""
+    def dial(self, uri, standard=V21, timeout_ms=30000, link=LINK_OFF, auto_retrain=False, *,
+             max_rate=0, carrier_loss_ms=0, **options):
+        """Dial a SIP URI and return a trained `Call`. The timeout covers setup, not stream I/O.
+
+        See `Modem` for `max_rate` (AUTO only) and `carrier_loss_ms`.
+        """
         cfg, handle = _config(standard, **options), _h()
-        _check(_lib.bt_dial_link(self._handle, _string(uri), c.byref(cfg), _link(link, auto_retrain),
-                             _size(timeout_ms), c.byref(handle)))
+        line = _LineOptions(max_rate, carrier_loss_ms)
+        _check(_lib.bt_dial_ex(self._handle, _string(uri), c.byref(cfg), _link(link, auto_retrain),
+                               c.byref(line), _size(timeout_ms), c.byref(handle)))
         return Call(handle, self)
 
     def send_fax(self, uri, path, timeout_ms=900000, *, t38=False):
@@ -430,9 +448,14 @@ class SIP(_Resource):
         receive = _lib.bt_fax_receive_t38 if t38 else _lib.bt_fax_receive
         _check(receive(self._handle, os.fsencode(path), _size(timeout_ms)))
 
-    def accept(self, standard=V21, timeout_ms=0, link=LINK_OFF, auto_retrain=False, **options):
-        """Wait for one incoming call and training. Return a `Call` in the answering role."""
+    def accept(self, standard=V21, timeout_ms=0, link=LINK_OFF, auto_retrain=False, *,
+               max_rate=0, carrier_loss_ms=0, **options):
+        """Wait for one incoming call and training. Return a `Call` in the answering role.
+
+        See `Modem` for `max_rate` (AUTO only) and `carrier_loss_ms`.
+        """
         cfg, handle = _config(standard, **options), _h()
-        _check(_lib.bt_accept_link(self._handle, c.byref(cfg), _link(link, auto_retrain),
-                               _size(timeout_ms), c.byref(handle)))
+        line = _LineOptions(max_rate, carrier_loss_ms)
+        _check(_lib.bt_accept_ex(self._handle, c.byref(cfg), _link(link, auto_retrain),
+                                 c.byref(line), _size(timeout_ms), c.byref(handle)))
         return Call(handle, self)

@@ -123,11 +123,12 @@ impl Phone {
     pub fn dial(&self, uri: &str, config: Config, timeout_ms: u32) -> Result<Call> {
         let uri = string(uri)?;
         let handle = Handle::create(|out| unsafe {
-            ffi::bt_dial_link(
+            ffi::bt_dial_ex(
                 self.handle.0,
                 uri.as_ptr(),
                 &config.native(),
                 config.link_flags(),
+                &config.line_options(),
                 timeout_ms,
                 out,
             )
@@ -141,10 +142,11 @@ impl Phone {
     /// Answer the next SIP data call and wait for carrier.
     pub fn accept(&self, config: Config, timeout_ms: u32) -> Result<Call> {
         let handle = Handle::create(|out| unsafe {
-            ffi::bt_accept_link(
+            ffi::bt_accept_ex(
                 self.handle.0,
                 &config.native(),
                 config.link_flags(),
+                &config.line_options(),
                 timeout_ms,
                 out,
             )

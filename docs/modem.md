@@ -47,6 +47,7 @@ The Go and Python examples import `baudtone` as `bt`. For Rust, see
 |---|---|---|---|
 | Start with defaults | `bt.Config{Standard: bt.V21}` | `bt_default_config()` | `bt.Modem()` |
 | Negotiate with V.8 | `Standard: bt.Auto` | `standard = BT_AUTO` | `standard=bt.AUTO` |
+| Limit Auto to 2400 bit/s | `cfg.SetMaxRate(2400)` | `bt_line_options_t.max_rate` | `max_rate=2400` |
 | Select V.22bis | `Standard: bt.V22bis` | `cfg.standard = BT_V22BIS` | `standard=bt.V22BIS` |
 | Select V.32 | `Standard: bt.V32` | `cfg.standard = BT_V32` | `standard=bt.V32` |
 | Limit V.32 to 4800 bit/s | `Standard: bt.V32At4800` | `cfg.standard = BT_V32_4800` | `standard=bt.V32_4800` |
@@ -63,6 +64,7 @@ The Go and Python examples import `baudtone` as `bt`. For Rust, see
 | Answer delay / tone duration | `Training.AnswerDelay`, `Training.AnswerTone` | `delay_ms`, `answer_tone_ms` | `delay_ms`, `answer_tone_ms` |
 | Transmit level | `TxLevelDBm0` | `tx_level_dbm0` | `tx_level_dbm0` |
 | Carrier threshold | `Carrier.ThresholdDBm0` | `threshold_dbm0` | `threshold_dbm0` |
+| Carrier-loss timer | `Carrier.Loss` | `bt_line_options_t.carrier_loss_ms` | `carrier_loss_ms=250` |
 | One-way recording | `Training.BypassHandshake` | `bt_create_simplex` or `Modem(cfg, true)` | `simplex=True` |
 | LAPM with compression offer | `Link: bt.V42bis` | `bt_create_link` or `Modem(cfg, false, BT_V42BIS)` | `link=bt.V42BIS` |
 | V.32bis retraining | `Training.AutoRetrain` | OR `BT_AUTO_RETRAIN` into the link argument | `auto_retrain=True` |
@@ -70,6 +72,11 @@ The Go and Python examples import `baudtone` as `bt`. For Rust, see
 Go uses `time.Duration`; native time fields use milliseconds. Python
 `SIP.dial` and `SIP.accept` use `timeout_ms` for call setup. SIP chooses
 the role, sets `WaitCarrier` and requires 8 kHz byte mode.
+
+The carrier-loss timer measures how long received power stays below the
+threshold. Set `carrier_loss_ms` to 1–3600000 on fixed or automatic
+profiles. Zero keeps the 60 ms library default. The timer is local to
+each receiver and independent of the [RTP jitter buffer](sip.md#rtp-timing-and-statistics).
 
 ### Defaults and limits
 
@@ -142,15 +149,22 @@ invalid. Use `WriteBits` and `ReadBits` in Go, `bt_write_bits` and
 
 Set `Standard: bt.Auto` on both modems for ITU-T V.8 negotiation. Use
 `--standard auto` for loopback, benchmark and Hayes, or `Standard::Auto`
-in Rust. In Go, restrict the offer with `Standards`:
+in Rust. To limit speed while keeping legacy detection, set `max_rate`
+on Auto to 1200, 2400, 4800, 7200, 9600, 12000 or 14400 bit/s. Zero
+keeps the default offer. Fixed profiles reject nonzero caps. A cap
+below 4800 excludes V.32bis, so disable automatic retraining there.
+In Go, set `Link` before calling `SetMaxRate`:
 
 ```go
-cfg := bt.Config{
-    Standard: bt.Auto,
-    Standards: []bt.Standard{bt.V32bisAt9600, bt.V22bis},
-    Link: bt.V42bis,
+cfg := bt.Config{Standard: bt.Auto, Link: bt.V42bis}
+cfg.Carrier.Loss = 250 * time.Millisecond
+if err := cfg.SetMaxRate(9600); err != nil {
+    return err
 }
 ```
+
+`SetMaxRate` replaces `Standards`. For a custom offer, set
+`cfg.Standards = []bt.Standard{bt.V32bisAt9600, bt.V22bis}` directly.
 
 The answerer sends a 2100 Hz amplitude-modulated answer tone with phase
 reversals (ANSam). The caller sends a call menu (CM) on V.21 channel 1.

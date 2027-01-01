@@ -2,13 +2,15 @@ use baudtone::{Config, Error, Link, Modem, Result, Role, Standard};
 
 fn main() -> Result<()> {
     let config = Config {
-        standard: Standard::V22bis,
+        standard: Standard::Auto,
+        carrier_loss_ms: 250,
         link: Link::V42bis,
         ..Config::default()
     };
     let caller = Modem::new(config)?;
     let answer = Modem::new(Config {
         role: Role::Answer,
+        max_rate: 2400,
         ..config
     })?;
     let message = [0x00, 0x41, 0xff];
@@ -27,6 +29,7 @@ fn main() -> Result<()> {
         used += answer.read(&mut received[used..])?;
         if used == message.len() {
             assert_eq!(received, message);
+            assert_eq!(answer.rx_bit_rate()?, 2400);
             assert!(answer.link_stats()?.rx_compression);
             println!(
                 "{:02x}{:02x}{:02x} at {} bps",

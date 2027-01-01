@@ -116,8 +116,8 @@ pointers to caller buffers.
 
 | Handle | Create | Operations |
 |---|---|---|
-| Modem | `bt_create`, `bt_create_link`, `bt_create_simplex` | `bt_transmit`, `bt_receive`, data queues, `bt_reset`, `bt_next_event`, `bt_stats` |
-| Phone | `bt_phone_create`, `bt_phone_create_codecs`, `bt_phone_create_media` | `bt_dial`, `bt_accept`, their `_link` variants, `bt_register` and `bt_fax_*` |
+| Modem | `bt_create`, `bt_create_link`, `bt_create_simplex`, `bt_create_ex`, `bt_create_simplex_ex` | `bt_transmit`, `bt_receive`, data queues, `bt_reset`, `bt_next_event`, `bt_stats` |
+| Phone | `bt_phone_create`, `bt_phone_create_codecs`, `bt_phone_create_media` | `bt_dial`, `bt_accept`, their `_link` and `_ex` variants, `bt_register` and `bt_fax_*` |
 | Registration | `bt_register` | `bt_registration_done`, `bt_destroy` to unregister |
 | Connected call | Successful dial or accept | Blocking `bt_call_read`, `bt_call_write`, deadline, drain and RTP DTMF |
 | In-band tones | `bt_dtmf_create` | `bt_dtmf_queue`, `bt_dtmf_generate`, `bt_dtmf_detect` |
@@ -135,6 +135,22 @@ or `bt_destroy`.
 Set `cfg.standard = BT_AUTO` for [V.8 selection](modem.md#v8-data-calls).
 On PCM handles, `bt_next_event` reports `BT_STANDARD_SELECTED` with the
 local profile in `value`. Read the bit rates after carrier acquisition.
+
+To cap Auto at 2400 bit/s and allow 250 ms below the carrier threshold:
+
+```c
+bt_config_t cfg = bt_default_config();
+cfg.standard = BT_AUTO;
+bt_line_options_t line = {.max_rate = 2400, .carrier_loss_ms = 250};
+bt_handle_t modem;
+int rc = bt_create_ex(&cfg, BT_V42BIS, &line, &modem);
+if (rc != BT_OK) return rc;
+/* Drive the modem, then call bt_destroy(modem). */
+```
+
+`NULL` or zero fields keep the defaults. For a fixed profile, including
+`bt_create_simplex_ex`, leave `max_rate` zero. These new symbols require
+a matching library build. The ABI v1 `bt_config_t` layout stays the same.
 
 Check signed results **before** converting to `size_t`. Constructors and
 PCM transfers return `BT_OK` on success. Byte and bit transfers return
@@ -162,6 +178,9 @@ the remaining suffix. `bt_read` returns zero for an empty queue.
    `bt_dial_link(phone, uri, &cfg, BT_V42BIS, 30000, &call)` or
    `bt_accept_link(phone, &cfg, BT_V42BIS, 30000, &call)`.
    Both wait for carrier and link setup. Check `BT_OK` at each step.
+   To use the Auto configuration above, substitute
+   `bt_dial_ex(phone, uri, &cfg, BT_V42BIS, &line, 30000, &call)` or
+   `bt_accept_ex(phone, &cfg, BT_V42BIS, &line, 30000, &call)`.
 3. Use `bt_call_deadline(call, 10000)` to bound subsequent reads and
    writes. Accumulate short reads; zero on a nonempty call read means EOF.
    The [local answerer](sip.md#local-data-call) sends four bytes, `PING`,

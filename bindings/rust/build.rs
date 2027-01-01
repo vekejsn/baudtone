@@ -48,6 +48,8 @@ fn build_archive() -> PathBuf {
         "modem.go",
         "pcm.go",
         "phase.go",
+        "v8.go",
+        "v8_menu.go",
         "v22bis.go",
         "v32.go",
         "bindings/c",

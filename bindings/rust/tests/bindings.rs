@@ -121,20 +121,26 @@ fn sip_stream_keeps_phones_alive() -> Result<(), Box<dyn std::error::Error>> {
         ..PhoneConfig::default()
     })?;
     let config = Config {
-        standard: Standard::V22bis,
+        standard: Standard::Auto,
         link: Link::V42bis,
+        carrier_loss_ms: 250,
         ..Config::default()
     };
-    let incoming = thread::spawn(move || server.accept(config, 8000));
+    let incoming = thread::spawn(move || server.accept(config, 15000));
     let uri = format!("sip:modem@127.0.0.1:{port}");
+    let caller = Config {
+        max_rate: 2400,
+        ..config
+    };
     let mut a =
-        Phone::with_codecs(PhoneConfig::default(), "G722,PCMU")?.dial(&uri, config, 8000)?;
+        Phone::with_codecs(PhoneConfig::default(), "G722,PCMU")?.dial(&uri, caller, 15000)?;
     let mut b = incoming.join().unwrap()?;
     assert_eq!(a.audio_codec()?, "PCMU");
     assert_eq!(b.audio_codec()?, "PCMU");
     a.set_deadline(5000)?;
     b.set_deadline(5000)?;
     assert_eq!(a.tx_bit_rate()?, b.rx_bit_rate()?);
+    assert_eq!(a.tx_bit_rate()?, 2400);
     assert!(a.link_stats()?.tx_compression);
     a.write_all(b"hello\0\xff")?;
     a.send_dtmf("#", 2000)?;

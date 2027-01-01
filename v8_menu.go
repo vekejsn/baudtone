@@ -31,14 +31,48 @@ func family(s Standard) v8Modes {
 	return 0
 }
 
+// SetMaxRate replaces an Auto modem's Standards with the default families
+// capped at 1200, 2400, 4800, 7200, 9600, 12000 or 14400 bit/s. Set Link
+// first: only unprotected calls include V.23 and V.21. Zero clears the cap.
+func (c *Config) SetMaxRate(rate int) error {
+	if c.Standard != Auto {
+		return ErrConfig
+	}
+	if rate == 0 {
+		c.Standards = nil
+		return nil
+	}
+	offer := make([]Standard, 0, 4)
+	switch rate {
+	case 1200:
+		offer = append(offer, V22)
+	case 2400:
+		offer = append(offer, V22bis)
+	default:
+		for s, p := range v32Profiles {
+			if p.bis && p.maxRate == rate {
+				offer = append(offer, s, V22bis)
+				break
+			}
+		}
+		if len(offer) == 0 {
+			return ErrConfig
+		}
+	}
+	if c.Link == NoLink {
+		offer = append(offer, V23, V21)
+	}
+	c.Standards = offer
+	return nil
+}
+
 func (c *Config) initV8() error {
 	if c.SampleRate != 8000 || c.Training.Immediate || c.Training.BypassHandshake || c.Training.AnswerTone != 0 {
 		return ErrConfig
 	}
 	if c.Standards == nil {
-		c.Standards = []Standard{V32bis, V22bis}
-		if c.Link == NoLink {
-			c.Standards = append(c.Standards, V23, V21)
+		if err := c.SetMaxRate(14400); err != nil {
+			return err
 		}
 	} else {
 		c.Standards = slices.Clone(c.Standards)

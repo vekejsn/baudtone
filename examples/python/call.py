@@ -12,8 +12,8 @@ def read_exact(call, count):
     return bytes(data)
 
 
-with bt.SIP() as phone:
-    with phone.dial("sip:modem@127.0.0.1:15060", bt.V22BIS,
+with bt.SIP(jitter_ms=100) as phone:
+    with phone.dial("sip:modem@127.0.0.1:15060", bt.AUTO, max_rate=2400, carrier_loss_ms=250,
                     link=bt.V42BIS, timeout_ms=30000) as call:
         call.deadline(10000)
         if read_exact(call, 4) != b"PING":

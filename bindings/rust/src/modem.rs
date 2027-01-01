@@ -51,6 +51,12 @@ pub enum Link {
 #[derive(Debug, Clone, Copy)]
 pub struct Config {
     pub standard: Standard,
+    /// Cap [`Standard::Auto`] at 1200, 2400, 4800, 7200, 9600, 12000 or
+    /// 14400 bit/s. Zero leaves the profile unchanged.
+    pub max_rate: u32,
+    /// Time below the carrier threshold before disconnect (1–3600000 ms).
+    /// Zero selects the library default of 60 ms.
+    pub carrier_loss_ms: u32,
     pub role: Role,
     pub link: Link,
     /// Enable V.32bis retraining. Use LAPM to recover in-flight data.
@@ -79,6 +85,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             standard: Standard::V21,
+            max_rate: 0,
+            carrier_loss_ms: 0,
             role: Role::Originate,
             link: Link::Off,
             auto_retrain: false,
@@ -101,6 +109,13 @@ impl Default for Config {
 }
 
 impl Config {
+    pub(crate) fn line_options(&self) -> ffi::LineOptions {
+        ffi::LineOptions {
+            max_rate: self.max_rate,
+            carrier_loss_ms: self.carrier_loss_ms,
+        }
+    }
+
     pub(crate) fn link_flags(&self) -> u32 {
         self.link as u32 | if self.auto_retrain { 0x100 } else { 0 }
     }
@@ -181,7 +196,12 @@ impl Modem {
     /// Validate the profile and create an idle modem. Pump both PCM directions to train.
     pub fn new(config: Config) -> Result<Self> {
         let handle = Handle::create(|out| unsafe {
-            ffi::bt_create_link(&config.native(), config.link_flags(), out)
+            ffi::bt_create_ex(
+                &config.native(),
+                config.link_flags(),
+                &config.line_options(),
+                out,
+            )
         })?;
         Ok(Self {
             handle,
@@ -194,8 +214,9 @@ impl Modem {
         if config.link != Link::Off || config.auto_retrain {
             return Err(Error::WrongMode);
         }
-        let handle =
-            Handle::create(|out| unsafe { ffi::bt_create_simplex(&config.native(), out) })?;
+        let handle = Handle::create(|out| unsafe {
+            ffi::bt_create_simplex_ex(&config.native(), &config.line_options(), out)
+        })?;
         Ok(Self {
             handle,
             raw: config.raw_bits,

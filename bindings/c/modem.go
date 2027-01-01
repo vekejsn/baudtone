@@ -37,20 +37,30 @@ func config(c *C.bt_config_t) (bt.Config, error) {
 
 //export bt_create
 func bt_create(c *C.bt_config_t, out *C.bt_handle_t) C.int32_t {
-	return create(c, out, false, 0)
+	return bt_create_ex(c, 0, nil, out)
 }
 
 //export bt_create_link
 func bt_create_link(c *C.bt_config_t, link C.uint32_t, out *C.bt_handle_t) C.int32_t {
-	return create(c, out, false, link)
+	return bt_create_ex(c, link, nil, out)
+}
+
+//export bt_create_ex
+func bt_create_ex(c *C.bt_config_t, link C.uint32_t, options *C.bt_line_options_t, out *C.bt_handle_t) C.int32_t {
+	return create(c, out, false, link, options)
 }
 
 //export bt_create_simplex
 func bt_create_simplex(c *C.bt_config_t, out *C.bt_handle_t) C.int32_t {
-	return create(c, out, true, 0)
+	return bt_create_simplex_ex(c, nil, out)
 }
 
-func lineConfig(c *C.bt_config_t, link C.uint32_t) (bt.Config, error) {
+//export bt_create_simplex_ex
+func bt_create_simplex_ex(c *C.bt_config_t, options *C.bt_line_options_t, out *C.bt_handle_t) C.int32_t {
+	return create(c, out, true, 0, options)
+}
+
+func lineConfig(c *C.bt_config_t, link C.uint32_t, options *C.bt_line_options_t) (bt.Config, error) {
 	cfg, err := config(c)
 	cfg.Training.AutoRetrain = link&C.BT_AUTO_RETRAIN != 0
 	link &^= C.BT_AUTO_RETRAIN
@@ -58,11 +68,19 @@ func lineConfig(c *C.bt_config_t, link C.uint32_t) (bt.Config, error) {
 		return bt.Config{}, bt.ErrConfig
 	}
 	cfg.Link = bt.LinkMode(link)
+	if options != nil {
+		cfg.Carrier.Loss = ms(options.carrier_loss_ms)
+		if options.max_rate != 0 {
+			if err := cfg.SetMaxRate(int(options.max_rate)); err != nil {
+				return bt.Config{}, err
+			}
+		}
+	}
 	return cfg, nil
 }
 
-func create(c *C.bt_config_t, out *C.bt_handle_t, simplex bool, link C.uint32_t) C.int32_t {
-	cfg, err := lineConfig(c, link)
+func create(c *C.bt_config_t, out *C.bt_handle_t, simplex bool, link C.uint32_t, options *C.bt_line_options_t) C.int32_t {
+	cfg, err := lineConfig(c, link, options)
 	if out == nil || err != nil {
 		return C.BT_INVALID
 	}

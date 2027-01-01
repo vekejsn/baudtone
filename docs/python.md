@@ -66,6 +66,7 @@ for the optional keyword arguments.
 | Unframed data | `bt.Modem(bt.BELL103, raw_bits=True)`; write `bytes([1, 0, 1])`, one byte per bit |
 | One-way V.22 recording | `bt.Modem(bt.V22, simplex=True)`; keep the mark lead |
 | LAPM without compression | `bt.Modem(bt.V22BIS, link=bt.V42)` |
+| Cap Auto at 2400 bit/s and extend the carrier-loss timer | `bt.Modem(bt.AUTO, link=bt.V42BIS, max_rate=2400, carrier_loss_ms=250)` |
 
 `transmit(count)` returns an `array('h')` of signed native-endian samples.
 `receive(pcm)` accepts that array or an iterable of sample values. Decode
@@ -89,7 +90,9 @@ python3 examples/python/call.py
 ```
 
 The [Python caller](../examples/python/call.py) receives `PING` at
-2400 bit/s and returns `PONG`. The [Go endpoint](../examples/sip/main.go)
+2400 bit/s and returns `PONG`. It uses `bt.AUTO` with `max_rate=2400`.
+Run the answerer with `answer -v8` to try V.8 instead of legacy detection.
+The [Go endpoint](../examples/sip/main.go)
 prints `Received PONG at 2400 bps` and exits after hangup.
 
 To reverse the roles, start this Python answerer first, then run
@@ -98,8 +101,9 @@ To reverse the roles, start this Python answerer first, then run
 ```python
 import baudtone as bt
 
-with bt.SIP(port=15060) as phone:
-    with phone.accept(bt.V22BIS, link=bt.V42BIS, timeout_ms=60000) as call:
+with bt.SIP(port=15060, jitter_ms=100) as phone:
+    with phone.accept(bt.AUTO, link=bt.V42BIS, timeout_ms=60000,
+                      max_rate=2400, carrier_loss_ms=250) as call:
         call.deadline(10000)
         if call.write(b"PING") != 4:
             raise IOError("short write")

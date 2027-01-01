@@ -35,17 +35,7 @@ func modemConfig(rate int, fixed bool, loss time.Duration) (bt.Config, error) {
 	if loss <= 0 || loss > time.Hour {
 		return bt.Config{}, errors.New("-carrier-loss must be positive and at most 1h")
 	}
-	profiles := map[int][]bt.Standard{
-		1200:  {bt.V22},
-		2400:  {bt.V22bis},
-		4800:  {bt.V32bisAt4800, bt.V22bis},
-		7200:  {bt.V32bisAt7200, bt.V22bis},
-		9600:  {bt.V32bisAt9600, bt.V22bis},
-		12000: {bt.V32bisAt12000, bt.V22bis},
-		14400: {bt.V32bis, bt.V22bis},
-	}
-	cfg.Standards = profiles[rate]
-	if cfg.Standards == nil {
+	if rate == 0 || cfg.SetMaxRate(rate) != nil {
 		return bt.Config{}, errors.New("-max-rate must be 1200, 2400, 4800, 7200, 9600, 12000 or 14400")
 	}
 	if fixed {

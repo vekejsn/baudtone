@@ -15,8 +15,9 @@ root, run the [PCM loopback](../bindings/rust/examples/loopback.rs):
 cargo run --manifest-path bindings/rust/Cargo.toml --example loopback
 ```
 
-Expected output: `0041ff at 2400 bps`. The example connects two V.22bis
-modems in memory, negotiates V.42bis and checks all three bytes.
+Expected output: `0041ff at 2400 bps`. The example connects two Auto
+modems in memory. The answerer caps negotiation at 2400 bit/s, and
+the example checks V.42bis and all three bytes.
 
 To use the crate from a neighboring Cargo project, add this to its
 `Cargo.toml`, adjusting the path to your checkout:
@@ -73,6 +74,9 @@ including silence. `transmit` fills a `&mut [i16]`; `receive` consumes a
 - `raw_bits: true` switches `read` and `write` to one byte per bit, `0` or `1`.
 - `link: Link::V42` or `Link::V42bis` requires full duplex, 8N1 byte mode
   and a [compatible standard](modem.md#v42-and-v42bis).
+- `max_rate` limits [Auto negotiation](modem.md#v8-data-calls). Leave
+  it zero for fixed profiles. `carrier_loss_ms` applies to all profiles.
+  Zero keeps the 60 ms default. Both fields apply to PCM and SIP calls.
 - `next_event()` returns `Ok(None)` when empty. Use `stats()`, `link_stats()`,
   `tx_bit_rate()` and `rx_bit_rate()` for diagnostics. `reset()` prepares
   the modem for another call.
@@ -92,9 +96,11 @@ use baudtone::{Config, Link, Phone, PhoneConfig, Standard};
 use std::io::{Read, Write};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let phone = Phone::new(PhoneConfig::default())?;
+    let phone = Phone::new(PhoneConfig { jitter_ms: 100, ..PhoneConfig::default() })?;
     let cfg = Config {
-        standard: Standard::V22bis,
+        standard: Standard::Auto,
+        max_rate: 2400,
+        carrier_loss_ms: 250,
         link: Link::V42bis,
         ..Config::default()
     };
