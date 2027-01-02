@@ -57,7 +57,7 @@ func linkFlag(fs *flag.FlagSet, cfg *bt.Config) {
 	})
 }
 
-var usage = errors.New("usage: baudtone standards | encode [flags] in.bin out.wav | decode [flags] in.wav [out.bin] | analyze in.wav | loopback [flags] | benchmark [flags] | hayes [--pty] [flags] | dtmf generate [flags] digits out.wav | dtmf detect in.wav | fax send --to URI [flags] in.tiff | fax receive --output out.tiff [flags]")
+var usage = errors.New("usage: baudtone standards | encode [flags] in.bin out.wav | decode [flags] in.wav [out.bin] | analyze in.wav | loopback [flags] | benchmark [flags] | hayes [--pty | --com COM10] [flags] | dtmf generate [flags] digits out.wav | dtmf detect in.wav | fax send --to URI [flags] in.tiff | fax receive --output out.tiff [flags]")
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {

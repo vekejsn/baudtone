@@ -35,6 +35,35 @@ jobs:
           go-version: '1.23.x'
       - run: go test ./...
 
+  windows:
+    name: Windows x64 modem and BBS
+    runs-on: windows-2022
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      - name: Test Windows I/O, modem and command line
+        run: |
+          go test -timeout 3m . ./hayes ./cmd/baudtone ./examples/bbs
+          go build -trimpath -o baudtone.exe ./cmd/baudtone
+          go build -trimpath -o bbs.exe ./examples/bbs
+          ./baudtone.exe loopback --standard v22bis --link v42bis
+      - name: Package Windows executables
+        shell: pwsh
+        run: Compress-Archive -Path baudtone.exe,bbs.exe,LICENSE,docs/hayes.md,docs/bbs.md -DestinationPath baudtone-windows-amd64.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: baudtone-windows-amd64
+          path: baudtone-windows-amd64.zip
+          if-no-files-found: error
+          retention-days: 7
+
   native:
     name: Go race detector, CLI and bindings
     runs-on: ubuntu-24.04
@@ -147,7 +176,7 @@ jobs:
   release:
     name: Publish GitHub release
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [go, native, interop, dmodem]
+    needs: [go, windows, native, interop, dmodem]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -156,11 +185,15 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: baudtone-linux-amd64
-      - name: Verify and publish the tested archive
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: baudtone-windows-amd64
+      - name: Verify and publish the tested archives
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          sha256sum baudtone-windows-amd64.zip >> SHA256SUMS
           sha256sum --check SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --title "BaudTone $GITHUB_REF_NAME" --generate-notes \
-            baudtone-linux-amd64.tar.gz SHA256SUMS
+            baudtone-linux-amd64.tar.gz baudtone-windows-amd64.zip SHA256SUMS

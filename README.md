@@ -56,7 +56,7 @@ build/baudtone loopback --standard v32bis --echo 0.35 --echo-delay 20ms
 | A SIP URI | [Make a data call](docs/sip.md#local-data-call) | A blocking byte stream with deadlines |
 | Several callers sharing one SIP port | [Concurrent Go listener](docs/sip.md#listen-for-concurrent-calls-in-go) | One modem per call, optional [V.8 negotiation](docs/modem.md#v8-data-calls) and a configurable busy limit |
 | A dial-in bulletin board | [Run a multi-line BBS](docs/bbs.md) | Interactive terminal, shared posts, online users and optional JSON storage |
-| A serial application that issues AT commands | [Hayes modem](docs/hayes.md) | A PTY or stdin/stdout command port |
+| A serial application that issues AT commands | [Hayes modem](docs/hayes.md) | A [Windows COM port](docs/hayes.md#windows-com-ports), Unix PTY or stdin/stdout |
 | A TIFF document | [Fax walkthrough](docs/fax.md) · [Fax API](docs/fax-api.md) | Confirmed pages over G.711 or direct T.38 |
 | Keypad digits | [PCM tones](docs/cli.md#keypad-audio) · [RTP events](docs/sip.md#keypad-signaling) | In-band audio or RFC 4733 signaling |
 | A line quality problem | [Reproduce impairments](docs/cli.md#reproduce-a-noisy-line) · [Diagnostics](docs/modem.md#diagnostics) | Bit errors, framing errors and retransmission counters |

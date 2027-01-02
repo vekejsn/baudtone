@@ -37,7 +37,19 @@ The [workflow](../.github/workflows/ci.yml) runs on branch pushes, pull
 requests and version tags. You can also run it from the Actions tab. It
 checks Go 1.23 without CGO, tests the CLI and bindings with stable Go,
 and builds pinned versions of SpanDSP 3.1.1 and D-Modem for the
-interoperability tests. The native job uploads a Linux x86-64 archive for seven days.
+interoperability tests. The Linux and Windows jobs upload their x86-64
+archives for seven days. The [Windows ZIP](hayes.md#windows-com-ports)
+contains the modem CLI, the BBS and their setup guides.
+
+The Windows job tests concurrent binary I/O and cancellation using a
+local byte pipe. To run that test with a dedicated null-modem pair,
+close other programs using the pair and run in PowerShell:
+
+```powershell
+$env:BAUDTONE_COM_A = 'COM10'
+$env:BAUDTONE_COM_B = 'COM11'
+go test -count=1 -timeout 20s -run TestCOMDuplexAndClose ./hayes
+```
 
 To publish a release, tag the commit you want to ship on `main`. For
 example, for version 0.1.0:
@@ -48,10 +60,11 @@ git push origin v0.1.0
 ```
 
 Only a pushed `vMAJOR.MINOR.PATCH` tag publishes a GitHub Release, and
-only after all four jobs pass. The release job uses GitHub's built-in
-token and the archive from the native job. No personal token is needed.
+only after all test jobs pass. The release job uses GitHub's built-in
+token and the two archives. No personal token is needed.
 
-Download both release files into the same directory, then run:
+Download both archives and `SHA256SUMS` into the same directory. To
+verify them and extract the Linux build, run:
 
 ```sh
 sha256sum --check SHA256SUMS

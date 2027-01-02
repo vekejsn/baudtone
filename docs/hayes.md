@@ -4,8 +4,45 @@
 
 `baudtone hayes` presents an AT command port to a serial client. It
 routes calls over SIP and switches to a binary byte stream after carrier
-acquisition. Use a pseudo-terminal (PTY) on Linux, macOS, FreeBSD, NetBSD
-or OpenBSD. Omit `--pty` to use stdin and stdout instead.
+acquisition. Use `--com` on Windows or `--pty` on Linux, macOS, FreeBSD,
+NetBSD or OpenBSD. Omit both to use stdin and stdout instead.
+
+## Windows COM ports
+
+Extract `baudtone-windows-amd64.zip` or build both programs from the
+repository root in PowerShell with Go 1.23 or later:
+
+```powershell
+go build -o baudtone.exe ./cmd/baudtone
+go build -o bbs.exe ./examples/bbs
+```
+
+For a quick test without a serial port, run `.\bbs.exe serve` in one
+PowerShell window and `.\bbs.exe dial -max-rate 2400` in another.
+Enter a handle, then `stats` and `quit`.
+
+To dial from a serial terminal on the same PC, create a pair with a
+Windows virtual null-modem driver. For example, assign `COM10` to
+BaudTone and `COM11` to the terminal. BaudTone opens an existing port
+exclusively. It doesn't install a virtual port or a Windows TAPI modem.
+You can also use a physical serial port and a null-modem cable to another
+computer.
+
+Leave `.\bbs.exe serve` running and start the modem in a second window:
+
+```powershell
+.\baudtone.exe hayes --com COM10 --baud 115200 --bind 127.0.0.1:15081 --server 127.0.0.1:15070 --standard auto --max-rate 2400 --link v42bis --jitter-buffer 100ms --carrier-loss 250ms
+```
+
+Open **COM11** in your terminal at **115200, 8N1, no flow control**.
+Send `AT` followed by carriage return. After `OK`, send `ATDT1234`.
+Expect `CONNECT 2400` and the [BBS](bbs.md) handle prompt. The serial
+speed is independent of the modem rate. Use `--baud 9600` on a slower
+serial connection and match that speed on the terminal.
+
+For a remote board, change `--bind` to the local interface IP and port
+and `--server` to the remote SIP host and port. To answer incoming calls
+instead, use `--auto-answer 1` or send `ATA` after `RING`.
 
 ## Connect two local clients
 
@@ -54,10 +91,14 @@ resumes the call and delivers buffered incoming bytes. The buffer holds
 | Flag | Default | Purpose |
 |---|---|---|
 | `--pty` | Off | Print a device path instead of using stdin/stdout |
+| `--com` | Off | Open a Windows COM port instead of stdin/stdout; incompatible with `--pty` |
+| `--baud` | `115200` | Local serial speed for `--com` (8N1, no flow control) |
 | `--bind` | `127.0.0.1:5060` | Local SIP UDP address |
 | `--server` | Empty | SIP host or `host:port` for numeric dial strings |
 | `--auto-answer` | `0` | Rings before pickup; 0 means manual |
 | `--standard` | `v22` | Use `auto` for [V.8 and legacy detection](modem.md#v8-data-calls) or select a [fixed profile](modem.md#standards-and-channels) |
+| `--max-rate` | `0` | Cap `--standard auto` at 1200, 2400, 4800, 7200, 9600, 12000 or 14400 bit/s |
+| `--carrier-loss` | `60ms` | Disconnect after this long below the carrier threshold. Try `250ms` for short audio gaps. |
 | `--reverse` | Off | Reverse V.23 channels on both sides |
 | `--link` | `off` | `v42` or `v42bis` on compatible modems |
 | `--buffer-size` | `8192` | Modem queue bytes per direction. `2048` saves 12 KiB per modem but gives the terminal less time to drain bursts. |
@@ -139,4 +180,5 @@ It must support concurrent reads, writes and close. Supply `Config.Line`
 with your own `hayes.Line` or the [SIP adapter](../hayes/sipline/line.go)
 using `sipline.Line{Phone: phone, Modem: cfg, Server: host}`. Your
 application owns the line and phone. `hayes.OpenPTY()` returns the modem
-end and client path. A nil line allows offline command parsing.
+end and client path. On Windows, use `hayes.OpenCOM("COM10", 115200)`
+as the terminal. A nil line allows offline command parsing.
