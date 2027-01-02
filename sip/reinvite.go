@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/emiago/diago"
@@ -333,7 +332,8 @@ func (d *lineDetector) detect(pcm []int16) bool {
 }
 
 func (a *audio) switchToG711() {
-	if strings.HasPrefix(a.AudioCodec(), "PCM") {
+	switch a.AudioCodec() {
+	case "PCMA", "PCMU", "L16":
 		return
 	}
 	var list []media.Codec

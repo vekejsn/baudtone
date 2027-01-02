@@ -25,7 +25,7 @@ func addSIPFlags(fs *flag.FlagSet, bind string, fax bool) *sipFlags {
 	fs.StringVar(&f.bind, "bind", bind, "local SIP UDP address (IP:port)")
 	help := "ordered SIP codecs: pcma, pcmu"
 	if !fax {
-		help += ", g726-16/24/32/40, g722 (comma-separated)"
+		help += ", l16, g726-16/24/32/40, g722 (comma-separated)"
 		fs.BoolVar(&f.autoG711, "auto-g711", false, "request G.711 when an incoming modem or fax tone is detected")
 	}
 	fs.DurationVar(&f.jitter, "jitter-buffer", 0, "RTP playout delay and clock recovery, e.g. 40ms (maximum 200ms)")

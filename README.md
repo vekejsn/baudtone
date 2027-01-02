@@ -96,7 +96,7 @@ for native compiler flags.
 | Data modems | V.21, V.23 in either direction, Bell 103, V.22, Bell 212A, V.22bis, V.32 and V.32bis up to 14400 bit/s | [Rates and frequencies](docs/modem.md#standards-and-channels) |
 | Reliable data | V.42 LAPM, optional V.42bis compression and V.32bis retraining | [Retraining](docs/modem.md#v32bis-retraining) · [Link requirements](docs/modem.md#v42-and-v42bis) |
 | Go audio codecs and simulated lines | G.711 A-law and µ-law, G.726 at 16/24/32/40 kbit/s, G.722 at 48/56/64 kbit/s | [Go packet API](docs/go.md#adpcm-packets) · [Test a codec](docs/cli.md#line-codecs) |
-| SIP media | PCMA and PCMU by default, optional G.726 and G.722, RFC 4733, RFC 4040 CLEARMODE, direct T.38 | [Codec negotiation](docs/sip.md#codec-negotiation) · [Call types](docs/sip.md#choose-the-call-type) |
+| SIP media | PCMA and PCMU by default, optional L16/8000 mono, G.726 and G.722, RFC 4733, RFC 4040 CLEARMODE, direct T.38 | [Codec negotiation](docs/sip.md#codec-negotiation) · [Call types](docs/sip.md#choose-the-call-type) |
 | SIP endpoint | Registration and OPTIONS keepalives, audio re-INVITEs, RTP jitter buffering and clock recovery | [Register with a PBX](docs/sip.md#register-with-a-pbx) · [RTP timing](docs/sip.md#rtp-timing-and-statistics) |
 | Group 3 fax | V.27ter, V.29, V.17 up to 14400 bit/s, MH/MR/MMR and ECM | [Negotiation](docs/fax.md#fax-negotiation) |
 

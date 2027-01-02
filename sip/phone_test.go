@@ -51,6 +51,7 @@ func TestCodecNegotiation(t *testing.T) {
 		{[]string{"pcmu", "pcma"}, nil, "PCMA"},
 		{[]string{"pcma", "g726-40"}, []string{"G726-40", "PCMA"}, "G726-40"},
 		{[]string{"g722-64"}, []string{"pcmu", "g722"}, "G722"},
+		{[]string{"pcma", "l16"}, []string{"L16", "PCMA"}, "L16"},
 	} {
 		t.Run(tc.want, func(t *testing.T) {
 			localCall(t, bt.V22bis, sip.Config{Codecs: tc.caller}, sip.Config{Codecs: tc.answer}, tc.want)
@@ -65,10 +66,17 @@ func TestModemToneSwitch(t *testing.T) {
 	cfg := sip.Config{Codecs: []string{"G726-40", "PCMA"}, AutoG711: true, JitterBuffer: 60 * time.Millisecond}
 	// Both prefer ADPCM at setup. The caller must recognize the 2100 Hz
 	// answering tone and switch the live dialog before the TRN exchange.
-	localCall(t, bt.V32bis, cfg, cfg, "PCMA")
+	if changes := localCall(t, bt.V32bis, cfg, cfg, "PCMA"); changes != 1 {
+		t.Fatalf("G.726: got %d codec changes, want 1", changes)
+	}
+	// With linear PCM there's no ADPCM distortion to avoid.
+	cfg.Codecs = []string{"L16", "PCMA"}
+	if changes := localCall(t, bt.V32bis, cfg, cfg, "L16"); changes != 0 {
+		t.Fatalf("L16: got %d codec changes, want 0", changes)
+	}
 }
 
-func localCall(t *testing.T, s bt.Standard, from, to sip.Config, want string) {
+func localCall(t *testing.T, s bt.Standard, from, to sip.Config, want string) uint64 {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	caller, _ := endpointWith(t, from)
@@ -116,7 +124,7 @@ func localCall(t *testing.T, s bt.Standard, from, to sip.Config, want string) {
 	if c.AudioCodec() != want {
 		t.Fatalf("caller codec %s, want %s", c.AudioCodec(), want)
 	}
-	if s == bt.V32bis && (c.RTPStats().CodecChanges != 1 || c.Stats().TxBitRate != 14400) {
+	if s == bt.V32bis && c.Stats().TxBitRate != 14400 {
 		t.Fatal(c.RTPStats(), c.Stats())
 	}
 	c.SetDeadline(time.Now().Add(4 * time.Second))
@@ -135,4 +143,5 @@ func localCall(t *testing.T, s bt.Standard, from, to sip.Config, want string) {
 	if _, err = io.ReadFull(c, b); err != nil || string(b) != "test" {
 		t.Fatalf("echo %q: %v", b, err)
 	}
+	return c.RTPStats().CodecChanges
 }

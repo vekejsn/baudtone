@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -58,6 +59,7 @@ func run(args []string) error {
 	var idle time.Duration
 	rate := fs.Int("max-rate", 14400, "maximum modem rate in bit/s (1200, 2400, 4800, 7200, 9600, 12000, 14400)")
 	fixed := fs.Bool("v22bis", false, "use fixed V.22bis instead of V.8")
+	codecs := fs.String("codec", "pcma,pcmu", "ordered SIP audio codecs, e.g. l16,pcma,pcmu")
 	jitter := fs.Duration("jitter-buffer", 100*time.Millisecond, "RTP playout delay (0 disables timed playout, maximum 200ms)")
 	loss := fs.Duration("carrier-loss", 250*time.Millisecond, "time below the carrier threshold before disconnecting")
 	if server {
@@ -84,7 +86,10 @@ func run(args []string) error {
 	if err != nil || (server && addr.Port() == 0) {
 		return fmt.Errorf("invalid SIP bind address %q", bind)
 	}
-	phone, err := sip.New(sip.Config{BindHost: addr.Addr().String(), BindPort: int(addr.Port()), JitterBuffer: *jitter})
+	phone, err := sip.New(sip.Config{
+		BindHost: addr.Addr().String(), BindPort: int(addr.Port()),
+		Codecs: strings.Split(*codecs, ","), JitterBuffer: *jitter,
+	})
 	if err != nil {
 		return err
 	}

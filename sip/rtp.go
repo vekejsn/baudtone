@@ -16,6 +16,8 @@ import (
 	"baudtone/stream"
 )
 
+const samplesPerPacket = 160 // 20 ms at 8 kHz, independent of payload size
+
 type audioFormat struct {
 	media.Codec
 	packetCodec
@@ -41,7 +43,7 @@ type audio struct {
 	rx        []byte
 	decoded   []int16
 	remaining []int16
-	tx        [160]byte
+	tx        [2 * samplesPerPacket]byte // L16 uses two bytes per sample
 	events    *telephoneEvents
 }
 
@@ -185,7 +187,7 @@ func (a *audio) WritePCM(ctx context.Context, pcm []int16) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if len(pcm) != len(a.tx) {
+	if len(pcm) != samplesPerPacket {
 		return bt.ErrConfig
 	}
 	if a.events != nil {
@@ -198,7 +200,7 @@ func (a *audio) WritePCM(ctx context.Context, pcm []int16) error {
 	if err != nil {
 		return err
 	}
-	n, err := a.dialog.Media().RTPPacketWriter.WriteSamples(packet, 160, a.sent.Load() == 0, f.PayloadType)
+	n, err := a.dialog.Media().RTPPacketWriter.WriteSamples(packet, samplesPerPacket, a.sent.Load() == 0, f.PayloadType)
 	if err != nil {
 		return err
 	}

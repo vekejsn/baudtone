@@ -11,7 +11,7 @@ import (
 )
 
 func TestAudioOffer(t *testing.T) {
-	cfg := Config{Codecs: []string{"G726-24", "G722", "PCMU"}}
+	cfg := Config{Codecs: []string{"L16", "G726-24", "G722", "PCMU"}}
 	codecs, err := cfg.audioCodecs()
 	if err != nil {
 		t.Fatal(err)
@@ -21,6 +21,9 @@ func TestAudioOffer(t *testing.T) {
 		pt                         byte
 	}{
 		{"dynamic", "0 119", "a=rtpmap:119 g726-24/8000\r\n", "G726-24", 119},
+		{"L16 mono", "0 118", "a=rtpmap:118 l16/8000/1\r\n", "L16", 118},
+		{"L16 stereo", "118", "a=rtpmap:118 L16/8000/2\r\n", "", 0},
+		{"L16 other rate", "118 0", "a=rtpmap:118 L16/16000\r\n", "PCMU", 0},
 		{"implicit G722", "0 9", "", "G722", 9},
 		{"wrong clock", "9 0", "a=rtpmap:9 G722/16000\r\n", "PCMU", 0},
 		{"wrong packing", "119", "a=rtpmap:119 AAL2-G726-24/8000\r\n", "", 0},
@@ -65,6 +68,24 @@ func TestMixedCaseAudioAnswer(t *testing.T) {
 	}
 	if got := session.CommonCodecs(); !slices.Equal(got, session.Codecs) {
 		t.Fatalf("negotiated %v, want %v", got, session.Codecs)
+	}
+}
+
+func TestL16Payload(t *testing.T) {
+	c, err := newPacketCodec("L16")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pcm := []int16{-32768, -1, 0, 0x1234, 32767}
+	wire := []byte{0x80, 0, 0xff, 0xff, 0, 0, 0x12, 0x34, 0x7f, 0xff}
+	if got, err := c.encode(nil, pcm); err != nil || !slices.Equal(got, wire) {
+		t.Fatalf("encoded %x: %v", got, err)
+	}
+	if got, err := c.decode(nil, wire); err != nil || !slices.Equal(got, pcm) {
+		t.Fatalf("decoded %v: %v", got, err)
+	}
+	if _, err := c.decode(nil, wire[:len(wire)-1]); err == nil {
+		t.Fatal("accepted a partial L16 sample")
 	}
 }
 
@@ -115,14 +136,14 @@ func FuzzAudioMapping(f *testing.F) {
 }
 
 func BenchmarkPacketCodec(b *testing.B) {
-	for _, name := range []string{"PCMA", "G722", "G726-40"} {
+	for _, name := range []string{"PCMA", "L16", "G722", "G726-40"} {
 		b.Run(name, func(b *testing.B) {
 			c, err := newPacketCodec(name)
 			if err != nil {
 				b.Fatal(err)
 			}
 			var pcm [160]int16
-			var buf [160]byte
+			var buf [2 * samplesPerPacket]byte
 			for i := range pcm {
 				pcm[i] = int16(i*211 - 16000)
 			}

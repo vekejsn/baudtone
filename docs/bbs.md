@@ -49,6 +49,11 @@ and V.22bis at 2400 bit/s. Both require V.42 error correction (LAPM)
 and offer V.42bis compression. `V.42bis TX/RX: true/true` confirms
 compression in both directions. The rates and counters are the server's.
 
+To compare uncompressed audio with G.711, start the board with
+`serve -max-calls 2 -codec l16,pcma,pcmu` and use `dial -codec l16`
+for Alice. Leave Bob's command as above. `stats` should show `L16` for
+Alice and `PCMA` for Bob. The audio codec and modem rate are independent.
+
 While both lines are occupied, another `dial` gets **SIP 486 Busy Here**.
 Enter `quit` on one line and try again after the call closes. Press
 Ctrl+C in the server terminal to stop the board and disconnect callers.
@@ -104,6 +109,7 @@ and be writable. A failed save leaves the previous board visible.
 | `serve -bind` | `127.0.0.1:15070` | Local SIP signaling address. |
 | `dial -bind` | `127.0.0.1:0` | Caller address. Port zero picks a free port. |
 | `dial -to` | `sip:bbs@127.0.0.1:15070` | Destination SIP URI. |
+| `-codec` | `pcma,pcmu` | Ordered [SIP audio codecs](sip.md#codec-negotiation) for `serve` or `dial`. A single name requires that codec. |
 | `-max-rate` | `14400` | Cap automatic negotiation at 1200, 2400, 4800, 7200, 9600, 12000 or 14400 bit/s. |
 | `-v22bis` | Off | Skip V.8 and start V.22bis training directly. Incompatible with a 1200 bit/s cap. |
 | `-jitter-buffer` | `100ms` | Local RTP playout delay, up to 200 ms. Zero disables timed playout and gap filling. |

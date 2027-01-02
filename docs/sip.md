@@ -162,6 +162,7 @@ for the modem speed.
 | Name | Outgoing RTP payload type | Audio per 20 ms |
 |---|---:|---:|
 | `PCMA`, `PCMU` | 8, 0 | 160 bytes |
+| `L16` | 114 | 320 bytes |
 | `G726-16`, `G726-24`, `G726-32`, `G726-40` | 110, 111, 112, 113 | 40, 60, 80, 100 bytes |
 | `G722` (alias `g722-64`) | 9 | 160 bytes |
 
@@ -171,6 +172,14 @@ payload type from 97–127 except 101. Diago reserves 96 and 101.
 G.726 uses RFC 3551 packing, distinct from AAL2. G.722 uses its standard
 8 kHz RTP clock at 64 kbit/s. BaudTone encodes and decodes the lower
 band for its 8 kHz modem interface.
+
+For uncompressed audio, set `Codecs: []string{"L16", "PCMA", "PCMU"}`
+on both phones, or use `L16` alone to require it. BaudTone negotiates
+`L16/8000` (mono), not the 44.1 kHz formats on static payload types 10
+and 11. Each packet carries 160 signed 16-bit samples in network byte
+order ([RFC 3551 §4.5.11](https://www.rfc-editor.org/rfc/rfc3551#section-4.5.11)).
+That costs 128 kbit/s per direction before headers. `AutoG711` leaves
+L16 calls on L16.
 
 **Use G.711 for an unfamiliar route.** ADPCM can distort a modem signal
 even when the SIP call connects. [Compare codec profiles](cli.md#line-codecs)

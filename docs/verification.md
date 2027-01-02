@@ -157,7 +157,7 @@ checks don't establish negotiated compression with SpanDSP.
 
 ```sh
 go test -race ./sip -run TestFaxCall -v
-go test -race ./sip -run 'Test(CodecNegotiation|DisjointAudioOffer|AudioOffer|G726Payloads)' -v
+go test -race ./sip -run 'Test(CodecNegotiation|DisjointAudioOffer|AudioOffer|L16Payload|G726Payloads)' -v
 go test -race ./sip -run 'Test(Register|Reinvite|ModemToneSwitch|Playout)' -v
 go test . -run 'TestV32bis(Retrain|NoiseFallback)' -v
 go test ./t38 ./fax -run 'Test(UDPTL|RelayLoss|MalformedRedundancy|Fields)' -v
@@ -171,7 +171,7 @@ datagrams to distinguish redundancy from ECM retransmission.
 Other local tests cover mixed resolutions, missing control replies and
 a 20 ms audio erasure in a multi-block ECM page.
 
-The SIP data tests cover G.711 fallback, G.726-40 and G.722 modem calls,
+The SIP data tests cover G.711 fallback, L16, G.726-40 and G.722 modem calls,
 rejection of incompatible offers, and compression with simultaneous RTP
 digits. To check a specific local installation manually, use the
 [Go/Python call](python.md#make-a-sip-call-to-go) or
@@ -186,6 +186,8 @@ then resets the same pair with pending data and checks a new call at
 14400 bit/s on a clean line.
 `TestModemToneSwitch` starts a real-time call on G.726-40 and checks
 that a 2100 Hz answer tone triggers a switch to PCMA before data transfer.
+It repeats the call on L16 with the same detector enabled and checks
+that the modems exchange data at 14,400 bit/s without a codec change.
 `TestRegister` uses a local digest challenge and short contact lifetime
 to exercise refresh, OPTIONS and contact-specific removal.
 `TestPlayoutDriftWithJitter` simulates ten minutes in each clock direction

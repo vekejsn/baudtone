@@ -2,6 +2,8 @@ package sip
 
 import (
 	"bytes"
+	"encoding/binary"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -29,6 +31,7 @@ var audioProfiles = map[string]struct {
 	"G726-24": {111, 24000},
 	"G726-32": {112, 32000},
 	"G726-40": {113, 40000},
+	"L16":     {114, 128000},
 }
 
 func (c Config) audioCodecs() ([]media.Codec, error) {
@@ -218,6 +221,28 @@ var pcmu = packetCodec{
 	decode: pcmDecoder(g711.DecodeMu),
 }
 
+// RFC 3551 §4.5.11: signed linear samples, most significant octet first.
+var l16 = packetCodec{
+	encode: func(dst []byte, src []int16) ([]byte, error) {
+		dst = slices.Grow(dst, 2*len(src))
+		for _, x := range src {
+			dst = binary.BigEndian.AppendUint16(dst, uint16(x))
+		}
+		return dst, nil
+	},
+	decode: func(dst []int16, src []byte) ([]int16, error) {
+		if len(src)%2 != 0 {
+			return nil, io.ErrUnexpectedEOF
+		}
+		dst = slices.Grow(dst, len(src)/2)
+		for len(src) > 0 {
+			dst = append(dst, int16(binary.BigEndian.Uint16(src)))
+			src = src[2:]
+		}
+		return dst, nil
+	},
+}
+
 func octetCodec(encode func(int16) byte, decode func(byte) int16) packetCodec {
 	return packetCodec{
 		encode: func(dst []byte, src []int16) ([]byte, error) {
@@ -241,6 +266,8 @@ func newPacketCodec(name string) (packetCodec, error) {
 		return pcma, nil
 	case "PCMU":
 		return pcmu, nil
+	case "L16":
+		return l16, nil
 	case "G722":
 		// The modem interface is 8 kHz. Send an idle upper band and
 		// recover only the low band when receiving a wideband stream.
